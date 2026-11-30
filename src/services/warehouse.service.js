@@ -202,10 +202,24 @@ const list = async (tenantId, filters = {}) => {
     idFilter = idFilter ? idFilter.filter((x) => ids.includes(x)) : ids;
   }
   if (idFilter) where.id = idFilter.length ? { [Op.in]: idFilter } : { [Op.in]: [0] };
-  const { count, rows } = await db.WarehouseBatch.findAndCountAll({
-    where, include: [tagInclude], distinct: true, offset, limit, order: [['id', 'DESC']],
+  // Split groups are shown under their original batch: page over the originals that match (or have a matching group).
+  const matched = await db.WarehouseBatch.findAll({ where, attributes: ['id', 'parent_batch_id'], raw: true });
+  const rootIds = [...new Set(matched.map((m) => m.parent_batch_id || m.id))].sort((a, b) => b - a);
+  const start = Number(offset) || 0;
+  const pageIds = Number(limit) ? rootIds.slice(start, start + Number(limit)) : rootIds;
+  if (!pageIds.length) return { batches: [], total: rootIds.length };
+  const rows = await db.WarehouseBatch.findAll({
+    where: { tenant_id: tenantId, id: { [Op.in]: pageIds } },
+    include: [tagInclude, { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] }],
+    order: [['id', 'DESC'], [{ model: db.WarehouseBatch, as: 'children' }, 'id', 'ASC']],
   });
-  return { batches: rows.map(decorate), total: count };
+  const batches = rows.map((r) => {
+    const b = decorate(r);
+    b.children = (b.children || []).map(decorate);
+    b.allocated_quantity = b.children.reduce((s, c) => s + (Number(c.quantity) || 0), 0);
+    return b;
+  });
+  return { batches, total: rootIds.length };
 };
 
 const getById = async (tenantId, id) => {
