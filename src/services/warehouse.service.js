@@ -202,24 +202,52 @@ const list = async (tenantId, filters = {}) => {
     idFilter = idFilter ? idFilter.filter((x) => ids.includes(x)) : ids;
   }
   if (idFilter) where.id = idFilter.length ? { [Op.in]: idFilter } : { [Op.in]: [0] };
-  // Split groups are shown under their original batch: page over the originals that match (or have a matching group).
+  // Three levels: the receipt (one per GRN) > its item batches > the groups an item batch was split into.
   const matched = await db.WarehouseBatch.findAll({ where, attributes: ['id', 'parent_batch_id'], raw: true });
-  const rootIds = [...new Set(matched.map((m) => m.parent_batch_id || m.id))].sort((a, b) => b - a);
+  const rootIds = [...new Set(matched.map((m) => m.parent_batch_id || m.id))];
+  if (!rootIds.length) return { batches: [], total: 0 };
+  const roots = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, id: { [Op.in]: rootIds } }, attributes: ['id', 'grn_id'], raw: true });
+  const keyOf = (r) => (r.grn_id ? `g${r.grn_id}` : `b${r.id}`);
+  const groups = new Map();
+  roots.forEach((r) => { const k = keyOf(r); groups.set(k, Math.max(groups.get(k) || 0, r.id)); });
+  const orderedKeys = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k]) => k);
   const start = Number(offset) || 0;
-  const pageIds = Number(limit) ? rootIds.slice(start, start + Number(limit)) : rootIds;
-  if (!pageIds.length) return { batches: [], total: rootIds.length };
+  const pageKeys = Number(limit) ? orderedKeys.slice(start, start + Number(limit)) : orderedKeys;
+  const pageKeySet = new Set(pageKeys);
+  const pageRootIds = roots.filter((r) => pageKeySet.has(keyOf(r))).map((r) => r.id);
+  if (!pageRootIds.length) return { batches: [], total: orderedKeys.length };
   const rows = await db.WarehouseBatch.findAll({
-    where: { tenant_id: tenantId, id: { [Op.in]: pageIds } },
-    include: [tagInclude, { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] }],
-    order: [['id', 'DESC'], [{ model: db.WarehouseBatch, as: 'children' }, 'id', 'ASC']],
+    where: { tenant_id: tenantId, id: { [Op.in]: pageRootIds } },
+    include: [tagInclude, { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] }, { model: db.Grn, as: 'grn', required: false, attributes: ['id', 'grn_number'] }],
+    order: [['id', 'ASC'], [{ model: db.WarehouseBatch, as: 'children' }, 'id', 'ASC']],
   });
-  const batches = rows.map((r) => {
+  const lines = rows.map((r) => {
     const b = decorate(r);
     b.children = (b.children || []).map(decorate);
-    b.allocated_quantity = b.children.reduce((s, c) => s + (Number(c.quantity) || 0), 0);
+    b.allocated_quantity = b.children.reduce((sum, c) => sum + (Number(c.quantity) || 0), 0);
     return b;
   });
-  return { batches, total: rootIds.length };
+  const byKey = new Map();
+  lines.forEach((l) => { const k = keyOf(l); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(l); });
+  const batches = pageKeys.map((k) => {
+    const items = byKey.get(k) || [];
+    const first = items[0];
+    const statusCounts = {};
+    items.forEach((i) => { statusCounts[i.status_label] = (statusCounts[i.status_label] || 0) + 1; });
+    return {
+      key: k,
+      is_receipt: Boolean(first.grn_id),
+      batch_code: first.grn_id ? String(first.batch_code).replace(/-\d+$/, '') : first.batch_code,
+      receipt_code: first.receipt_code,
+      grn: first.grn || null,
+      customer_name: first.customer_name,
+      received_at: first.received_at,
+      blocked: items.some((i) => i.blocked),
+      status_counts: Object.entries(statusCounts).map(([label, count]) => ({ label, count })),
+      lines: items,
+    };
+  });
+  return { batches, total: orderedKeys.length };
 };
 
 const getById = async (tenantId, id) => {
