@@ -39,7 +39,14 @@ const includes = [
     model: db.OutboundItem, as: 'items', separate: true, order: [['id', 'ASC']],
     include: [
       { model: db.MaterialType, as: 'materialType', required: false },
-      { model: db.WarehouseBatch, as: 'batch', attributes: ['id', 'batch_code', 'status', 'handling_category'], required: false },
+      {
+        model: db.WarehouseBatch, as: 'batch', attributes: ['id', 'batch_code', 'status', 'handling_category', 'customer_name'], required: false,
+        // Each line shows where its own material came from (lines can come from different GRNs).
+        include: [
+          { model: db.Grn, as: 'grn', attributes: ['id', 'grn_number', 'work_order_id', 'disposed_without_facility'], required: false, include: [{ model: db.StorageFacility, as: 'storageFacility', attributes: ['id', 'name'], required: false }] },
+          { model: db.Deal, as: 'deal', attributes: ['id', 'deal_number', 'title'], required: false },
+        ],
+      },
     ],
   },
 ];
@@ -99,6 +106,7 @@ async function availableBatches(tenantId, { search, excludeOutboundId } = {}) {
       status: b.status, status_label: b.status_label, location: b.location, customer_name: b.customer_name,
       category: warehouse.CATEGORIES[b.handling_category]?.label || null,
       tags: (b.tags || []).map((t) => t.name),
+      grn: b.grn ? { id: b.grn.id, grn_number: b.grn.grn_number } : null, deal: b.deal ? { id: b.deal.id, deal_number: b.deal.deal_number } : null,
       grn_number: b.grn?.grn_number || null, deal_number: b.deal?.deal_number || null, deal_type: b.deal?.deal_type || null,
       blocked_reason: warehouse.leaveBlocker(b),
     };
