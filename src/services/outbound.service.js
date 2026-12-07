@@ -120,7 +120,7 @@ async function setLines(tenantId, outbound, lines, transaction) {
     const blocker = warehouse.leaveBlocker(warehouse.decorate(batch));
     if (blocker) throw ApiError.badRequest(`${batch.batch_code}: ${blocker}`);
     const qty = Number(line.quantity);
-    if (!Number.isFinite(qty) || qty <= 0) throw ApiError.badRequest(`Enter the amount for ${batch.item_name} (${batch.batch_code})`);
+    if (!Number.isFinite(qty) || qty <= 0) throw ApiError.badRequest(`Enter the quantity for ${batch.item_name} (${batch.batch_code})`);
     const childSum = Number(await db.WarehouseBatch.sum('quantity', { where: { tenant_id: tenantId, parent_batch_id: batchId }, transaction })) || 0;
     const taken = (used.get(batchId) || 0) + qty;
     const free = round2(Number(batch.quantity) - childSum - (reserved.get(batchId) || 0));
@@ -185,7 +185,7 @@ function assertComplete({ type, companyId, supplierId, vehicleNo, personInCharge
   for (const it of items) {
     if (!it.item_name) throw ApiError.badRequest('Every line needs an item');
     if (!it.unit_of_measure) throw ApiError.badRequest(`Select the unit of measure for ${it.item_name}`);
-    if (!Number.isFinite(it.quantity) || it.quantity <= 0) throw ApiError.badRequest(`Enter the amount for ${it.item_name}`);
+    if (!Number.isFinite(it.quantity) || it.quantity <= 0) throw ApiError.badRequest(`Enter the quantity for ${it.item_name}`);
     // Free-of-cost stock is received without a value; it needs a Value of Material (VoM) before it can be resold.
     if (it.isFoc && type === 'sale' && !(Number(it.unit_value) > 0)) throw ApiError.badRequest(`Enter the Value of Material (VoM) per unit for ${it.item_name} before selling free-of-cost stock`);
   }
