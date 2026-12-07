@@ -776,7 +776,7 @@ async function generateGatepassPdf(outboundId, tenantId) {
   if (party?.id) {
     party = (isSale ? await db.Company.findByPk(party.id) : await db.Supplier.findByPk(party.id)) || party;
   }
-  const rows = (ob.items || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.item_name)}</td><td>${escapeHtml(it.unit_of_measure || '')}</td><td class="r">${formatNum(it.quantity)}</td></tr>`).join('');
+  const rows = (ob.items || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.item_name)}</td><td>${escapeHtml(it.batch?.batch_code || '-')}</td><td>${escapeHtml(it.batch?.grn?.grn_number || '-')}</td><td>${escapeHtml(it.batch?.deal?.deal_number || '-')}</td><td>${escapeHtml(it.unit_of_measure || '')}</td><td class="r">${formatNum(it.quantity)}</td></tr>`).join('');
   const html = renderTemplate(path.join(__dirname, '../templates/gatepass.html'), {
     logoDataUri: getLogoDataUri(),
     fromCompany: tenant.company_name || 'Clear Earth Recycling LLC',
@@ -787,14 +787,12 @@ async function generateGatepassPdf(outboundId, tenantId) {
     gatepassNumber: ob.gatepass_number,
     gatepassDate: formatDate(ob.gatepass_date),
     outboundNumber: ob.outbound_number,
-    grnNumber: ob.grn?.grn_number || '-',
     partyTitle: isSale ? 'Client' : 'Vendor',
     partyName: escapeHtml(party?.company_name || '-'),
     partyAddress: escapeHtml([party?.address, party?.city, party?.country].filter(Boolean).join(', ') || '-'),
     partyPhone: escapeHtml(party?.phone || ''),
     vehicleNo: escapeHtml(ob.vehicle_no || '-'),
     personInCharge: escapeHtml(ob.person_in_charge || '-'),
-    dealLabel: escapeHtml(ob.deal ? `${ob.deal.deal_number} ${ob.deal.title || ''}`.trim() : '-'),
     itemRows: rows,
     description: escapeHtml(ob.description || '-'),
   });
