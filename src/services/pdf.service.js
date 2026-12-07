@@ -776,7 +776,7 @@ async function generateGatepassPdf(outboundId, tenantId) {
   if (party?.id) {
     party = (isSale ? await db.Company.findByPk(party.id) : await db.Supplier.findByPk(party.id)) || party;
   }
-  const rows = (ob.items || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.item_name)}</td><td>${escapeHtml(it.batch?.batch_code || '-')}</td><td>${escapeHtml(it.batch?.grn?.grn_number || '-')}</td><td>${escapeHtml(it.batch?.deal?.deal_number || '-')}</td><td>${escapeHtml(it.unit_of_measure || '')}</td><td class="r">${formatNum(it.quantity)}</td></tr>`).join('');
+  const rows = (ob.items || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.item_name)}</td><td>${escapeHtml(it.batch?.batch_code || '-')}</td><td>${escapeHtml(it.unit_of_measure || '')}</td><td class="r">${formatNum(it.quantity)}</td></tr>`).join('');
   const html = renderTemplate(path.join(__dirname, '../templates/gatepass.html'), {
     logoDataUri: getLogoDataUri(),
     fromCompany: tenant.company_name || 'Clear Earth Recycling LLC',
