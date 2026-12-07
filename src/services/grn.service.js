@@ -353,6 +353,30 @@ const createFacility = async (tenantId, name) => {
   return row;
 };
 
+const updateFacility = async (tenantId, id, name) => {
+  const clean = String(name || '').trim().slice(0, 100);
+  if (!clean) throw ApiError.badRequest('Enter the facility name');
+  const row = await db.StorageFacility.findOne({ where: { id, tenant_id: tenantId, is_active: true } });
+  if (!row) throw ApiError.notFound('Storage facility not found');
+  const dup = await db.StorageFacility.findOne({ where: { tenant_id: tenantId, name: clean, id: { [Op.ne]: row.id } } });
+  if (dup) throw ApiError.badRequest(dup.is_active ? 'A facility with this name already exists' : 'A deleted facility has this name; add it again instead');
+  const before = row.name;
+  await db.sequelize.transaction(async (t) => {
+    await row.update({ name: clean }, { transaction: t });
+    // Material tracking stores the location as text, so it follows the new name.
+    await db.WarehouseBatch.update({ location: clean }, { where: { tenant_id: tenantId, location: before }, transaction: t });
+  });
+  return row;
+};
+
+/** Hidden from the dropdowns; records that already point at it keep showing its name. */
+const deleteFacility = async (tenantId, id) => {
+  const row = await db.StorageFacility.findOne({ where: { id, tenant_id: tenantId } });
+  if (!row) throw ApiError.notFound('Storage facility not found');
+  await row.update({ is_active: false });
+  return { id: row.id };
+};
+
 const createGrn = async (tenantId, userId, body) => {
   const { workOrderId, notes, items = [] } = body;
   const facilityFields = await resolveFacilityFields(tenantId, body, null);
@@ -548,6 +572,8 @@ const ensureGrnForWorkOrder = async (tenantId, workOrderId, userId = null) => {
 };
 
 module.exports = {
+  updateFacility,
+  deleteFacility,
   listFacilities,
   createFacility,
   listGrns,

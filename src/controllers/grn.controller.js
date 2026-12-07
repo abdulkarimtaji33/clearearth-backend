@@ -106,4 +106,7 @@ const getPdf = asyncHandler(async (req, res) => {
 const listFacilities = asyncHandler(async (req, res) => ApiResponse.success(res, await grnService.listFacilities(req.tenant.id)));
 const createFacility = asyncHandler(async (req, res) => ApiResponse.created(res, await grnService.createFacility(req.tenant.id, req.body.name), 'Facility added'));
 
-module.exports = { listFacilities, createFacility, list, listInventory, stockOnHand, getById, create, update, uploadItemImages, approve, getPdf };
+const updateFacility = asyncHandler(async (req, res) => ApiResponse.success(res, await grnService.updateFacility(req.tenant.id, req.params.facilityId, req.body.name), 'Facility renamed'));
+const deleteFacility = asyncHandler(async (req, res) => ApiResponse.success(res, await grnService.deleteFacility(req.tenant.id, req.params.facilityId), 'Facility deleted'));
+
+module.exports = { updateFacility, deleteFacility, listFacilities, createFacility, list, listInventory, stockOnHand, getById, create, update, uploadItemImages, approve, getPdf };
