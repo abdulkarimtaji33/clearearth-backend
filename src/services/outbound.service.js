@@ -52,25 +52,16 @@ const includes = [
   },
 ];
 
-async function nextNumber(tenantId, transaction) {
-  const prefix = `OUT-${new Date().getFullYear()}-`;
+/** OUT-1, OUT-2 ... and GP-1, GP-2 ... (no year, no zero padding). */
+async function nextInSeries(tenantId, column, prefix, transaction) {
   const [rows] = await db.sequelize.query(
-    'SELECT outbound_number FROM outbounds WHERE tenant_id = ? AND outbound_number LIKE ? ORDER BY outbound_number DESC LIMIT 1',
-    { replacements: [tenantId, `${prefix}%`], transaction }
+    `SELECT MAX(CAST(SUBSTRING(${column}, ${prefix.length + 1}) AS UNSIGNED)) AS last FROM outbounds WHERE tenant_id = ? AND ${column} REGEXP '^${prefix}[0-9]+$'`,
+    { replacements: [tenantId], transaction }
   );
-  const last = rows?.[0] ? parseInt(String(rows[0].outbound_number).split('-').pop(), 10) : 0;
-  return `${prefix}${String((Number.isFinite(last) ? last : 0) + 1).padStart(4, '0')}`;
+  return `${prefix}${(Number(rows?.[0]?.last) || 0) + 1}`;
 }
-
-async function nextGatepassNumber(tenantId, transaction) {
-  const prefix = `GP-${new Date().getFullYear()}-`;
-  const [rows] = await db.sequelize.query(
-    'SELECT gatepass_number FROM outbounds WHERE tenant_id = ? AND gatepass_number LIKE ? ORDER BY gatepass_number DESC LIMIT 1',
-    { replacements: [tenantId, `${prefix}%`], transaction }
-  );
-  const last = rows?.[0] ? parseInt(String(rows[0].gatepass_number).split('-').pop(), 10) : 0;
-  return `${prefix}${String((Number.isFinite(last) ? last : 0) + 1).padStart(4, '0')}`;
-}
+const nextNumber = (tenantId, transaction) => nextInSeries(tenantId, 'outbound_number', 'OUT-', transaction);
+const nextGatepassNumber = (tenantId, transaction) => nextInSeries(tenantId, 'gatepass_number', 'GP-', transaction);
 
 async function addEvent(outboundId, userId, action, detail, transaction) {
   await db.OutboundEvent.create({ outbound_id: outboundId, user_id: userId || null, action, detail: detail || null }, { transaction });

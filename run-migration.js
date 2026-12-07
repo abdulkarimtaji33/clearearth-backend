@@ -4156,12 +4156,12 @@ async function runMigration() {
 
     restoreQuery();
 
-    // Short GRN / batch numbers: GRN-2026-0006 -> GRN-6, BATCH-2026-0006-1-A -> BATCH-6-1-A (also where quoted in notes).
+    // Short GRN / batch / outbound / gatepass numbers: GRN-2026-0006 -> GRN-6, BATCH-2026-0006-1-A -> BATCH-6-1-A (also where quoted in notes).
     // Only old-style values match, so running this again changes nothing.
-    console.log('Shortening GRN and batch numbers...');
-    const shortenSql = (tbl, col) => `UPDATE ${tbl} SET ${col} = REGEXP_REPLACE(${col}, '(GRN|BATCH|INW)-20[0-9]{2}-0*([0-9]+)', ?) WHERE ${col} REGEXP '(GRN|BATCH|INW)-20[0-9]{2}-[0-9]+'`;
+    console.log('Shortening GRN, batch, outbound and gatepass numbers...');
+    const shortenSql = (tbl, col) => `UPDATE ${tbl} SET ${col} = REGEXP_REPLACE(${col}, '(GRN|BATCH|INW|OUT|GP)-20[0-9]{2}-0*([0-9]+)', ?) WHERE ${col} REGEXP '(GRN|BATCH|INW|OUT|GP)-20[0-9]{2}-[0-9]+'`;
     for (const [tbl, col] of [
-      ['grns', 'grn_number'], ['warehouse_batches', 'batch_code'], ['warehouse_batches', 'receipt_code'], ['warehouse_movements', 'notes'],
+      ['grns', 'grn_number'], ['outbounds', 'outbound_number'], ['outbounds', 'gatepass_number'], ['warehouse_batches', 'batch_code'], ['warehouse_batches', 'receipt_code'], ['warehouse_movements', 'notes'],
       ['outbound_events', 'detail'], ['certificate_requests', 'grn_no'], ['notifications', 'message'], ['notifications', 'title'],
     ]) {
       try {
