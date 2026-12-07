@@ -144,7 +144,7 @@ const calculateDealTotals = (items, vatPercentage = 5) => {
 };
 
 const getAll = async (tenantId, filters) => {
-  const { offset, limit, search, status, paymentStatus, companyId, supplierId, contactId, assignedTo, productServiceId, minAmount, maxAmount, scopeUserId, dateFrom, dateTo } = filters;
+  const { offset, limit, search, status, paymentStatus, companyId, supplierId, contactId, assignedTo, productServiceId, minAmount, maxAmount, scopeUserId, dateFrom, dateTo, pickupChannel } = filters;
   const where = { tenant_id: tenantId };
 
   if (scopeUserId) where.assigned_to = scopeUserId;
@@ -160,6 +160,7 @@ const getAll = async (tenantId, filters) => {
     where[Op.or] = or;
   }
   if (status) where.status = status;
+  if (['normal', 'home_pickup'].includes(pickupChannel)) where.pickup_channel = pickupChannel;
   if (paymentStatus) where.payment_status = paymentStatus;
   if (companyId) where.company_id = companyId;
   if (supplierId) where.supplier_id = supplierId;
@@ -397,6 +398,7 @@ const create = async (tenantId, data, scope = {}, actor = null) => {
         terms_and_conditions_id: (Array.isArray(data.termsAndConditionsIds) && data.termsAndConditionsIds.length > 0)
           ? data.termsAndConditionsIds[0]
           : (data.termsAndConditionsId || null),
+        pickup_channel: data.pickupChannel === 'home_pickup' ? 'home_pickup' : 'normal',
         deal_type: data.dealType || 'offer_to_purchase',
         container_type: data.containerType || null,
         location_type: data.locationType || null,
@@ -622,6 +624,7 @@ const update = async (tenantId, dealId, data, scope = {}, actor = null) => {
         vat_amount: totals ? totals.vatAmount : deal.vat_amount,
         total: totals ? totals.total : deal.total,
         currency: data.currency !== undefined ? cleanCurrency(data.currency, deal.currency) : deal.currency,
+        pickup_channel: data.pickupChannel !== undefined ? (data.pickupChannel === 'home_pickup' ? 'home_pickup' : 'normal') : deal.pickup_channel,
         deal_type: data.dealType !== undefined ? data.dealType : deal.deal_type,
         container_type: data.containerType !== undefined ? data.containerType : deal.container_type,
         location_type: data.locationType !== undefined ? data.locationType : deal.location_type,

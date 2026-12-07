@@ -58,4 +58,8 @@ const parties = asyncHandler(async (req, res) => {
   return ApiResponse.success(res, { companies, suppliers });
 });
 
-module.exports = { parties, list, getById, update, requestDelivery, confirmDelivery, requestReschedule, getPdf };
+const availableBatches = asyncHandler(async (req, res) => ApiResponse.success(res, await outboundService.availableBatches(req.tenant.id, { search: req.query.search, excludeOutboundId: req.query.excludeOutboundId })));
+
+const create = asyncHandler(async (req, res) => ApiResponse.created(res, await outboundService.create(req.tenant.id, req.body, actor(req)), 'Outbound created'));
+
+module.exports = { availableBatches, create, parties, list, getById, update, requestDelivery, confirmDelivery, requestReschedule, getPdf };

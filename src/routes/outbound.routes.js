@@ -5,9 +5,11 @@ const { authenticate, authorize } = require('../middlewares/auth');
 
 router.use(authenticate);
 
-// Outbound entries are created automatically with each GRN, so there is no POST /: they are only edited.
+// Outbound entries are created from warehouse batches.
 router.get('/', authorize('outbound.read'), ctrl.list);
 router.get('/parties', authorize('outbound.read'), ctrl.parties);
+router.get('/available-batches', authorize('outbound.update'), ctrl.availableBatches);
+router.post('/', authorize('outbound.update'), ctrl.create);
 router.get('/:id', authorize('outbound.read'), ctrl.getById);
 router.get('/:id/gatepass', authorize('outbound.read'), ctrl.getPdf);
 router.patch('/:id', authorize('outbound.update'), ctrl.update);

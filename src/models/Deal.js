@@ -121,6 +121,7 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: true,
         references: { model: 'terms_and_conditions', key: 'id' },
       },
+      pickup_channel: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'normal', comment: 'normal | home_pickup' },
       deal_type: {
         type: DataTypes.ENUM('offer_to_charge', 'offer_to_purchase', 'free_of_charge'),
         allowNull: false,

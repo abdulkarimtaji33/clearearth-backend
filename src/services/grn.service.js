@@ -405,9 +405,6 @@ const createGrn = async (tenantId, userId, body) => {
       }
     }
 
-    // Every GRN gets its Outbound entry ("Pending Outbound").
-    await require('./outbound.service').createForGrn(tenantId, grn.id, userId, t);
-
     await t.commit();
     return getById(tenantId, grn.id);
   } catch (e) {

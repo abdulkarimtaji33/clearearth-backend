@@ -55,6 +55,8 @@ async function freezeRolePermissionSeeding() {
 async function runMigration() {
   try {
     const restoreQuery = await freezeRolePermissionSeeding();
+    // Added first: later steps read deals through the model, which includes this column.
+    try { await db.sequelize.query("ALTER TABLE deals ADD COLUMN pickup_channel VARCHAR(20) NOT NULL DEFAULT 'normal'"); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  deals.pickup_channel:', e.message); }
     console.log('Creating material_types table...');
     await db.sequelize.query(`
       CREATE TABLE IF NOT EXISTS material_types (
@@ -4142,10 +4144,13 @@ async function runMigration() {
       if (made) console.log(`  Warehouse tracking: created ${made} batches from approved GRNs`);
     } catch (e) { console.warn('  warehouse backfill:', e.message); }
 
-    // Every GRN gets an outbound entry; backfill the ones that already exist (idempotent).
+    // Outbound entries are built from warehouse batches (not one per GRN).
+    try { await db.sequelize.query('ALTER TABLE outbounds MODIFY grn_id INT NULL'); } catch (e) { console.warn('  outbounds.grn_id:', e.message); }
     try {
-      await require('./src/services/outbound.service').backfillFromGrns();
-    } catch (e) { console.warn('  outbound backfill:', e.message); }
+      const [idx] = await db.sequelize.query("SHOW INDEX FROM outbounds WHERE Key_name = 'uk_outbound_grn'");
+      if (idx.length) await db.sequelize.query('ALTER TABLE outbounds DROP INDEX uk_outbound_grn, ADD INDEX idx_outbound_grn (tenant_id, grn_id)');
+    } catch (e) { console.warn('  outbounds grn index:', e.message); }
+    try { await db.sequelize.query('ALTER TABLE outbound_items ADD COLUMN warehouse_batch_id INT NULL, ADD INDEX idx_oi_batch (warehouse_batch_id)'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  outbound_items.warehouse_batch_id:', e.message); }
 
     restoreQuery();
 

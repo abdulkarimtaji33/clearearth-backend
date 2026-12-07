@@ -9,7 +9,7 @@ const { shouldHideDealFinancials, sanitizeDealPayload } = require('../utils/deal
 const hideFinancialsForUser = (req) => shouldHideDealFinancials(req);
 
 const getAll = asyncHandler(async (req, res) => {
-  const { page, pageSize, search, status, paymentStatus, companyId, supplierId, contactId, assignedTo, productServiceId, minAmount, maxAmount, dateFrom, dateTo } = req.query;
+  const { page, pageSize, search, status, paymentStatus, companyId, supplierId, contactId, assignedTo, productServiceId, minAmount, maxAmount, dateFrom, dateTo, pickupChannel } = req.query;
   const pagination = getPaginationParams(page, pageSize);
   const scope = getSalesScope(req);
   const result = await dealService.getAll(req.tenant.id, { 
@@ -24,6 +24,7 @@ const getAll = asyncHandler(async (req, res) => {
     productServiceId,
     minAmount,
     maxAmount,
+    pickupChannel,
     dateFrom,
     dateTo,
     ...scope,

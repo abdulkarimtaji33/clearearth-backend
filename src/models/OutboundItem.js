@@ -6,6 +6,7 @@ module.exports = (sequelize, DataTypes) => {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
       outbound_id: { type: DataTypes.INTEGER, allowNull: false },
       grn_item_id: { type: DataTypes.INTEGER, allowNull: true },
+      warehouse_batch_id: { type: DataTypes.INTEGER, allowNull: true },
       item_name: { type: DataTypes.STRING(255), allowNull: false },
       material_type_id: { type: DataTypes.INTEGER, allowNull: true },
       unit_of_measure: { type: DataTypes.STRING(20), allowNull: true, defaultValue: 'kg' },
@@ -17,6 +18,7 @@ module.exports = (sequelize, DataTypes) => {
   );
   OutboundItem.associate = (models) => {
     OutboundItem.belongsTo(models.Outbound, { foreignKey: 'outbound_id', as: 'outbound' });
+    OutboundItem.belongsTo(models.WarehouseBatch, { foreignKey: 'warehouse_batch_id', as: 'batch' });
     OutboundItem.belongsTo(models.GrnItem, { foreignKey: 'grn_item_id', as: 'grnItem' });
     OutboundItem.belongsTo(models.MaterialType, { foreignKey: 'material_type_id', as: 'materialType' });
   };

@@ -454,7 +454,56 @@ const summary = async (tenantId) => {
   };
 };
 
+/** Why a batch cannot leave the warehouse for this kind of outbound (null = it can). */
+const leaveBlocker = (decorated) => {
+  if (['sold', 'transferred', 'disposed'].includes(decorated.status)) return 'Already ' + (STATUSES[decorated.status] || decorated.status).toLowerCase();
+  if (decorated.blocked) return 'On hold (Customer Hold)';
+  if (decorated.data_destruction_required && decorated.status !== 'destroyed') return 'Data destruction required first';
+  return null;
+};
+
+/**
+ * Takes `quantity` of a batch out of the warehouse (sold / disposed) and records it in the movement history.
+ * The whole of an unsplit batch is marked itself; part of a batch becomes its own group so the rest stays available.
+ * Groups stay one level deep: part of a split group becomes a sibling and the group is reduced.
+ */
+const takeOut = async (tenantId, batchId, quantity, { status, action, notes, userId, transaction }) => {
+  const batch = await db.WarehouseBatch.findOne({ where: { id: batchId, tenant_id: tenantId }, include: [tagInclude], transaction });
+  if (!batch) throw ApiError.notFound('Batch not found');
+  const children = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, parent_batch_id: batch.id }, attributes: ['id', 'quantity'], transaction });
+  const free = Number(batch.quantity) - children.reduce((sum, c) => sum + Number(c.quantity), 0);
+  const qty = Number(quantity);
+  if (!(qty > 0) || qty > free + 0.0001) throw ApiError.badRequest(`Only ${free} ${batch.unit_of_measure || ''} of ${batch.batch_code} is available`);
+  const before = batch.status;
+
+  if (!children.length && Math.abs(qty - Number(batch.quantity)) < 0.0001) {
+    await batch.update({ status }, { transaction });
+    await logMovement(tenantId, batch.id, { action, quantity: qty, from_status: before, to_status: status, from_location: batch.location, to_location: batch.location, notes }, userId, transaction);
+    return batch.id;
+  }
+
+  const parentId = batch.parent_batch_id || batch.id;
+  const parent = batch.parent_batch_id ? await db.WarehouseBatch.findOne({ where: { id: parentId, tenant_id: tenantId }, transaction }) : batch;
+  const siblings = await db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: parentId }, transaction });
+  const seq = siblings + 1;
+  const child = await db.WarehouseBatch.create({
+    tenant_id: tenantId,
+    batch_code: `${parent.batch_code}-${String.fromCharCode(64 + ((seq - 1) % 26) + 1)}${seq > 26 ? Math.ceil(seq / 26) : ''}`,
+    receipt_code: batch.receipt_code, parent_batch_id: parentId, grn_id: batch.grn_id, grn_item_id: batch.grn_item_id,
+    deal_id: batch.deal_id, customer_name: batch.customer_name, item_name: batch.item_name, quantity: qty,
+    unit_of_measure: batch.unit_of_measure, status, location: batch.location, handling_category: batch.handling_category,
+    received_at: batch.received_at, created_by: userId || null,
+  }, { transaction });
+  const tags = await db.WarehouseBatchTag.findAll({ where: { batch_id: batch.id }, transaction });
+  if (tags.length) await db.WarehouseBatchTag.bulkCreate(tags.map((t) => ({ batch_id: child.id, tag_id: t.tag_id })), { ignoreDuplicates: true, transaction });
+  if (batch.parent_batch_id) await batch.update({ quantity: Number(batch.quantity) - qty }, { transaction });
+  await logMovement(tenantId, child.id, { action, quantity: qty, from_status: before, to_status: status, to_location: child.location, notes }, userId, transaction);
+  await logMovement(tenantId, batch.id, { action: 'split', quantity: qty, notes: `${qty} ${batch.unit_of_measure || ''} to ${child.batch_code}: ${notes}` }, userId, transaction);
+  return child.id;
+};
+
 module.exports = {
+  takeOut, leaveBlocker, decorate, tagInclude,
   STATUSES, CATEGORIES, ACTIONS, TAG_GROUPS,
   listTags, createTag, createForGrn, backfillFromGrns, list, getById, scan, addTag, removeTag, performAction, split, summary,
 };

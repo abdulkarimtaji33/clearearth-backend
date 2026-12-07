@@ -10,7 +10,7 @@ module.exports = (sequelize, DataTypes) => {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
       tenant_id: { type: DataTypes.INTEGER, allowNull: false },
       outbound_number: { type: DataTypes.STRING(30), allowNull: false },
-      grn_id: { type: DataTypes.INTEGER, allowNull: false },
+      grn_id: { type: DataTypes.INTEGER, allowNull: true },
       deal_id: { type: DataTypes.INTEGER, allowNull: true },
       work_order_id: { type: DataTypes.INTEGER, allowNull: true },
       status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'pending_outbound' },

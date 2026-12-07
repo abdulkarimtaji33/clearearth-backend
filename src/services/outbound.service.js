@@ -1,16 +1,18 @@
 /**
  * Outbound service.
  *
- * Every GRN gets exactly one outbound entry ("Pending Outbound"). It is never created by hand, only edited:
+ * Outbound entries are created by hand from warehouse batches (any mix of item batches / split groups), so one GRN
+ * can leave in several parts to different people at different times.
  *   outbound type  disposed | sale | free_service
- *   sale           -> gatepass for a client (company), items, UOM, amount, vehicle, person in charge, description
+ *   sale           -> gatepass for a client (company), vehicle, person in charge, description, price per unit
  *   disposed       -> gatepass for a vendor (supplier), same details
  *   free_service   -> handled as a disposal: vendor + same details
- * Saving a valid type creates the gatepass, marks the entry Completed and releases the stock of an approved GRN.
+ * Saving a valid type creates the gatepass, marks the entry Completed, and marks the material sold / disposed.
  * Sales request a delivery date; operations confirm it or ask for another one (same flow as pickup dates).
  */
 const db = require('../models');
 const ApiError = require('../utils/apiError');
+const warehouse = require('./warehouse.service');
 const { Op } = db.Sequelize;
 
 const TYPES = ['disposed', 'sale', 'free_service'];
@@ -33,7 +35,13 @@ const includes = [
   { model: db.WorkOrder, as: 'workOrder', attributes: ['id', 'title', 'status'], required: false },
   { model: db.Company, as: 'company', attributes: ['id', 'company_name'], required: false },
   { model: db.Supplier, as: 'supplier', attributes: ['id', 'company_name'], required: false },
-  { model: db.OutboundItem, as: 'items', separate: true, order: [['id', 'ASC']], include: [{ model: db.MaterialType, as: 'materialType', required: false }] },
+  {
+    model: db.OutboundItem, as: 'items', separate: true, order: [['id', 'ASC']],
+    include: [
+      { model: db.MaterialType, as: 'materialType', required: false },
+      { model: db.WarehouseBatch, as: 'batch', attributes: ['id', 'batch_code', 'status', 'handling_category'], required: false },
+    ],
+  },
 ];
 
 async function nextNumber(tenantId, transaction) {
@@ -60,42 +68,74 @@ async function addEvent(outboundId, userId, action, detail, transaction) {
   await db.OutboundEvent.create({ outbound_id: outboundId, user_id: userId || null, action, detail: detail || null }, { transaction });
 }
 
-/** Creates the outbound entry (status "pending_outbound") for a GRN. Idempotent: returns the existing one. */
-async function createForGrn(tenantId, grnId, userId = null, transaction = null) {
-  const existing = await db.Outbound.findOne({ where: { tenant_id: tenantId, grn_id: grnId }, transaction });
-  if (existing) return existing;
-  const grn = await db.Grn.findOne({ where: { id: grnId, tenant_id: tenantId }, transaction });
-  if (!grn) throw ApiError.notFound('GRN not found');
-  const items = await db.GrnItem.findAll({ where: { grn_id: grnId }, order: [['id', 'ASC']], transaction });
-  const dealForCurrency = grn.deal_id ? await db.Deal.findOne({ where: { id: grn.deal_id }, attributes: ['currency'], transaction }) : null;
-  const row = await db.Outbound.create({
-    tenant_id: tenantId,
-    outbound_number: await nextNumber(tenantId, transaction),
-    grn_id: grnId,
-    deal_id: grn.deal_id || null,
-    currency: (dealForCurrency && dealForCurrency.currency) || 'AED',
-    work_order_id: grn.work_order_id || null,
-    status: 'pending_outbound',
-    created_by: userId || grn.created_by || null,
-  }, { transaction });
-  for (const it of items) {
-    await db.OutboundItem.create({
-      outbound_id: row.id, grn_item_id: it.id, item_name: it.item_name, material_type_id: it.material_type_id || null,
-      unit_of_measure: it.unit_of_measure || 'kg', quantity: it.quantity || 0,
-    }, { transaction });
-  }
-  await addEvent(row.id, userId || grn.created_by, 'created', `Created automatically from ${grn.grn_number}`, transaction);
-  return row;
+/** Quantity of each batch already put on outbound entries whose gatepass is not issued yet. */
+async function reservedByBatch(tenantId, excludeOutboundId = null, transaction = null) {
+  const [rows] = await db.sequelize.query(
+    `SELECT i.warehouse_batch_id AS id, SUM(i.quantity) AS qty
+       FROM outbound_items i JOIN outbounds o ON o.id = i.outbound_id
+      WHERE o.tenant_id = ? AND o.status = 'pending_outbound' AND i.warehouse_batch_id IS NOT NULL AND o.id <> ?
+      GROUP BY i.warehouse_batch_id`,
+    { replacements: [tenantId, excludeOutboundId || 0], transaction }
+  );
+  return new Map(rows.map((r) => [r.id, Number(r.qty)]));
 }
 
-/** Migration helper: give every existing GRN its outbound entry. */
-async function backfillFromGrns() {
-  const [rows] = await db.sequelize.query(
-    'SELECT g.id, g.tenant_id FROM grns g LEFT JOIN outbounds o ON o.grn_id = g.id AND o.tenant_id = g.tenant_id WHERE o.id IS NULL ORDER BY g.id'
-  );
-  for (const g of rows) await createForGrn(g.tenant_id, g.id, null);
-  if (rows.length) console.log(`  Created ${rows.length} outbound entr${rows.length === 1 ? 'y' : 'ies'} for existing GRNs`);
-  return rows.length;
+/** Batches / split groups that still have material to send out. Blocked ones are listed with the reason. */
+async function availableBatches(tenantId, { search, excludeOutboundId } = {}) {
+  const all = await db.WarehouseBatch.findAll({
+    where: { tenant_id: tenantId },
+    include: [warehouse.tagInclude, { model: db.Grn, as: 'grn', attributes: ['id', 'grn_number'], required: false }, { model: db.Deal, as: 'deal', attributes: ['id', 'deal_number', 'deal_type'], required: false }],
+    order: [['id', 'DESC']],
+  });
+  const childQty = new Map();
+  all.forEach((b) => { if (b.parent_batch_id) childQty.set(b.parent_batch_id, (childQty.get(b.parent_batch_id) || 0) + Number(b.quantity)); });
+  const reserved = await reservedByBatch(tenantId, excludeOutboundId);
+  const term = String(search || '').trim().toLowerCase();
+  return all.map((row) => {
+    const b = warehouse.decorate(row);
+    const available = round2(Number(b.quantity) - (childQty.get(b.id) || 0) - (reserved.get(b.id) || 0));
+    return {
+      id: b.id, batch_code: b.batch_code, item_name: b.item_name, unit_of_measure: b.unit_of_measure, available,
+      status: b.status, status_label: b.status_label, location: b.location, customer_name: b.customer_name,
+      category: warehouse.CATEGORIES[b.handling_category]?.label || null,
+      tags: (b.tags || []).map((t) => t.name),
+      grn_number: b.grn?.grn_number || null, deal_number: b.deal?.deal_number || null, deal_type: b.deal?.deal_type || null,
+      blocked_reason: warehouse.leaveBlocker(b),
+    };
+  }).filter((b) => b.available > 0.0001 && !['sold', 'transferred', 'disposed'].includes(b.status))
+    .filter((b) => !term || [b.batch_code, b.item_name, b.customer_name, b.grn_number, b.category, b.location, ...b.tags].some((v) => String(v || '').toLowerCase().includes(term)));
+}
+
+/** Replaces the lines of a draft entry. Each line takes a quantity from one warehouse batch. */
+async function setLines(tenantId, outbound, lines, transaction) {
+  const list = Array.isArray(lines) ? lines : [];
+  const reserved = await reservedByBatch(tenantId, outbound.id, transaction);
+  const used = new Map();
+  const rows = [];
+  for (const line of list) {
+    const batchId = Number(line.batchId || line.warehouse_batch_id);
+    if (!batchId) throw ApiError.badRequest('Every line must come from a warehouse batch');
+    const batch = await db.WarehouseBatch.findOne({ where: { id: batchId, tenant_id: tenantId }, include: [warehouse.tagInclude], transaction });
+    if (!batch) throw ApiError.badRequest('Batch not found');
+    const blocker = warehouse.leaveBlocker(warehouse.decorate(batch));
+    if (blocker) throw ApiError.badRequest(`${batch.batch_code}: ${blocker}`);
+    const qty = Number(line.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) throw ApiError.badRequest(`Enter the amount for ${batch.item_name} (${batch.batch_code})`);
+    const childSum = Number(await db.WarehouseBatch.sum('quantity', { where: { tenant_id: tenantId, parent_batch_id: batchId }, transaction })) || 0;
+    const taken = (used.get(batchId) || 0) + qty;
+    const free = round2(Number(batch.quantity) - childSum - (reserved.get(batchId) || 0));
+    if (taken > free + 0.0001) throw ApiError.badRequest(`Only ${free} ${batch.unit_of_measure || ''} of ${batch.batch_code} is available`);
+    used.set(batchId, taken);
+    const grnItem = batch.grn_item_id ? await db.GrnItem.findByPk(batch.grn_item_id, { attributes: ['id', 'material_type_id'], transaction }) : null;
+    const value = line.unitValue ?? line.unit_value;
+    rows.push({
+      outbound_id: outbound.id, warehouse_batch_id: batchId, grn_item_id: batch.grn_item_id || null, item_name: batch.item_name,
+      material_type_id: grnItem?.material_type_id || null, unit_of_measure: batch.unit_of_measure || 'kg', quantity: qty,
+      unit_value: value === '' || value == null ? null : Number(value),
+    });
+  }
+  await db.OutboundItem.destroy({ where: { outbound_id: outbound.id }, transaction });
+  for (const r of rows) await db.OutboundItem.create(r, { transaction });
 }
 
 const list = async (tenantId, filters = {}) => {
@@ -136,20 +176,7 @@ const getById = async (tenantId, id) => {
   return plain;
 };
 
-function cleanItems(items) {
-  return (Array.isArray(items) ? items : []).map((it) => ({
-    id: it.id || null,
-    grn_item_id: it.grnItemId || it.grn_item_id || null,
-    item_name: String(it.itemName || it.item_name || '').trim(),
-    material_type_id: it.materialTypeId || it.material_type_id || null,
-    unit_of_measure: String(it.unitOfMeasure || it.unit_of_measure || '').trim() || null,
-    quantity: Number(it.quantity),
-    unit_value: it.unitValue ?? it.unit_value ?? null,
-    notes: it.notes || null,
-  }));
-}
-
-function assertComplete({ type, companyId, supplierId, vehicleNo, personInCharge, items, isFoc }) {
+function assertComplete({ type, companyId, supplierId, vehicleNo, personInCharge, items }) {
   if (type === 'sale' && !companyId) throw ApiError.badRequest('Select the client for this sale');
   if ((type === 'disposed' || type === 'free_service') && !supplierId) throw ApiError.badRequest('Select the vendor for this gatepass');
   if (!String(vehicleNo || '').trim()) throw ApiError.badRequest('Enter the vehicle number');
@@ -160,22 +187,90 @@ function assertComplete({ type, companyId, supplierId, vehicleNo, personInCharge
     if (!it.unit_of_measure) throw ApiError.badRequest(`Select the unit of measure for ${it.item_name}`);
     if (!Number.isFinite(it.quantity) || it.quantity <= 0) throw ApiError.badRequest(`Enter the amount for ${it.item_name}`);
     // Free-of-cost stock is received without a value; it needs a Value of Material (VoM) before it can be resold.
-    if (isFoc && type === 'sale' && !(Number(it.unit_value) > 0)) throw ApiError.badRequest(`Enter the Value of Material (VoM) per unit for ${it.item_name} before selling free-of-cost stock`);
+    if (it.isFoc && type === 'sale' && !(Number(it.unit_value) > 0)) throw ApiError.badRequest(`Enter the Value of Material (VoM) per unit for ${it.item_name} before selling free-of-cost stock`);
   }
 }
 
-async function releaseInventory(tenantId, outbound, items, transaction) {
-  const grn = await db.Grn.findOne({ where: { id: outbound.grn_id, tenant_id: tenantId }, attributes: ['id', 'status'], transaction });
-  if (!grn || grn.status !== 'approved') return false; // stock only exists once the GRN is approved
+/** Material-type stock totals (only exist for approved GRNs, which is where batches come from). */
+async function releaseInventory(tenantId, items, transaction) {
+  let released = false;
   for (const it of items) {
     if (!it.material_type_id || !(it.quantity > 0)) continue;
     const inv = await db.Inventory.findOne({ where: { tenant_id: tenantId, warehouse_id: 1, material_type_id: it.material_type_id }, transaction });
     if (!inv) continue;
     const next = Math.max(0, round2(parseFloat(inv.total_quantity || 0) - it.quantity));
     await inv.update({ total_quantity: next, last_updated: new Date() }, { transaction });
+    released = true;
   }
-  return true;
+  return released;
 }
+
+/** Validates the draft, numbers the gatepass and marks every batch quantity sold / disposed. */
+async function issueGatepass(tenantId, row, patch, userId, t) {
+  const type = patch.outbound_type;
+  const stored = (await db.OutboundItem.findAll({ where: { outbound_id: row.id }, order: [['id', 'ASC']], transaction: t })).map((i) => i.get({ plain: true }));
+  const items = [];
+  for (const i of stored) {
+    const batch = i.warehouse_batch_id ? await db.WarehouseBatch.findByPk(i.warehouse_batch_id, { attributes: ['id', 'deal_id'], transaction: t }) : null;
+    const deal = batch?.deal_id ? await db.Deal.findOne({ where: { id: batch.deal_id, tenant_id: tenantId }, attributes: ['deal_type'], transaction: t }) : null;
+    items.push({ ...i, quantity: Number(i.quantity), isFoc: deal?.deal_type === 'free_of_charge' });
+  }
+  const merged = { ...row.get({ plain: true }), ...patch };
+  assertComplete({ type, companyId: merged.company_id, supplierId: merged.supplier_id, vehicleNo: merged.vehicle_no, personInCharge: merged.person_in_charge, items });
+
+  patch.gatepass_number = await nextGatepassNumber(tenantId, t);
+  patch.gatepass_date = new Date().toISOString().slice(0, 10);
+  patch.status = 'completed';
+  patch.completed_at = new Date();
+
+  const notes = `Gatepass ${patch.gatepass_number} (${row.outbound_number})`;
+  for (const it of items) {
+    if (!it.warehouse_batch_id) throw ApiError.badRequest('Every line must come from a warehouse batch');
+    const batch = await db.WarehouseBatch.findOne({ where: { id: it.warehouse_batch_id, tenant_id: tenantId }, include: [warehouse.tagInclude], transaction: t });
+    if (!batch) throw ApiError.badRequest('Batch not found');
+    const blocker = warehouse.leaveBlocker(warehouse.decorate(batch));
+    if (blocker) throw ApiError.badRequest(`${batch.batch_code}: ${blocker}`);
+    const takenId = await warehouse.takeOut(tenantId, it.warehouse_batch_id, it.quantity, {
+      status: type === 'sale' ? 'sold' : 'disposed', action: type === 'sale' ? 'sell' : 'dispose', notes, userId, transaction: t,
+    });
+    // Point the line at the batch (or group) that actually left, so it can be traced.
+    if (takenId !== it.warehouse_batch_id) await db.OutboundItem.update({ warehouse_batch_id: takenId }, { where: { id: it.id }, transaction: t });
+  }
+  patch.inventory_released = await releaseInventory(tenantId, items, t);
+  return `${patch.gatepass_number} (${type.replace('_', ' ')})`;
+}
+
+/** New outbound entry from warehouse batches. With a type it is issued straight away (gatepass). */
+const create = async (tenantId, body, actor = {}) => {
+  const lines = Array.isArray(body.lines) ? body.lines : [];
+  if (!lines.length) throw ApiError.badRequest('Pick at least one batch from the warehouse');
+  const type = body.outboundType || null;
+  if (type && !TYPES.includes(type)) throw ApiError.badRequest('Outbound type must be disposed, sale or free service');
+  const id = await db.sequelize.transaction(async (t) => {
+    const first = await db.WarehouseBatch.findOne({ where: { id: Number(lines[0].batchId) || 0, tenant_id: tenantId }, transaction: t });
+    if (!first) throw ApiError.badRequest('Batch not found');
+    const deal = first.deal_id ? await db.Deal.findOne({ where: { id: first.deal_id, tenant_id: tenantId }, attributes: ['id', 'currency'], transaction: t }) : null;
+    const grn = first.grn_id ? await db.Grn.findByPk(first.grn_id, { attributes: ['id', 'work_order_id'], transaction: t }) : null;
+    const row = await db.Outbound.create({
+      tenant_id: tenantId, outbound_number: await nextNumber(tenantId, t), grn_id: first.grn_id || null, deal_id: first.deal_id || null,
+      work_order_id: grn?.work_order_id || null, currency: body.currency || deal?.currency || 'AED', status: 'pending_outbound',
+      company_id: type && type !== 'sale' ? null : body.companyId || null,
+      supplier_id: type === 'sale' ? null : body.supplierId || null,
+      vehicle_no: String(body.vehicleNo || '').trim() || null, person_in_charge: String(body.personInCharge || '').trim() || null,
+      description: String(body.description || '').trim() || null, created_by: actor.userId || null,
+    }, { transaction: t });
+    await setLines(tenantId, row, lines, t);
+    await addEvent(row.id, actor.userId, 'created', 'Created from warehouse batches', t);
+    if (type) {
+      const patch = { outbound_type: type };
+      const detail = await issueGatepass(tenantId, row, patch, actor.userId, t);
+      await row.update(patch, { transaction: t });
+      await addEvent(row.id, actor.userId, 'gatepass_issued', detail, t);
+    }
+    return row.id;
+  });
+  return getById(tenantId, id);
+};
 
 const update = async (tenantId, id, body, actor = {}) => {
   const t = await db.sequelize.transaction();
@@ -205,37 +300,10 @@ const update = async (tenantId, id, body, actor = {}) => {
       if (type === 'sale') patch.supplier_id = null;
       if (type === 'disposed' || type === 'free_service') patch.company_id = null;
 
-      let items = null;
-      if (body.items !== undefined) {
-        items = cleanItems(body.items);
-        await db.OutboundItem.destroy({ where: { outbound_id: row.id }, transaction: t });
-        for (const it of items) {
-          await db.OutboundItem.create({
-            outbound_id: row.id, grn_item_id: it.grn_item_id, item_name: it.item_name || 'Item', material_type_id: it.material_type_id,
-            unit_of_measure: it.unit_of_measure, quantity: Number.isFinite(it.quantity) ? it.quantity : 0,
-            unit_value: it.unit_value === '' || it.unit_value == null ? null : Number(it.unit_value), notes: it.notes,
-          }, { transaction: t });
-        }
-      }
+      if (body.lines !== undefined) await setLines(tenantId, row, body.lines, t);
 
-      if (type) {
-        const stored = (await db.OutboundItem.findAll({ where: { outbound_id: row.id }, order: [['id', 'ASC']], transaction: t })).map((i) => i.get({ plain: true }));
-        const merged = { ...row.get({ plain: true }), ...patch };
-        const deal = merged.deal_id ? await db.Deal.findOne({ where: { id: merged.deal_id, tenant_id: tenantId }, attributes: ['id', 'deal_type'], transaction: t }) : null;
-        assertComplete({
-          type, companyId: merged.company_id, supplierId: merged.supplier_id, vehicleNo: merged.vehicle_no,
-          personInCharge: merged.person_in_charge, items: stored.map((i) => ({ ...i, quantity: Number(i.quantity) })),
-          isFoc: deal?.deal_type === 'free_of_charge',
-        });
-        patch.gatepass_number = await nextGatepassNumber(tenantId, t);
-        patch.gatepass_date = new Date().toISOString().slice(0, 10);
-        patch.status = 'completed';
-        patch.completed_at = new Date();
-        patch.inventory_released = await releaseInventory(tenantId, row, stored.map((i) => ({ ...i, quantity: Number(i.quantity) })), t);
-        log.push(['gatepass_issued', `${patch.gatepass_number} (${type.replace('_', ' ')})`]);
-      } else {
-        log.push(['updated', 'Details saved']);
-      }
+      if (type) log.push(['gatepass_issued', await issueGatepass(tenantId, row, patch, actor.userId, t)]);
+      else log.push(['updated', 'Details saved']);
       await row.update(patch, { transaction: t });
       for (const [a, d] of log) await addEvent(row.id, actor.userId, a, d, t);
     }
@@ -281,6 +349,6 @@ const requestReschedule = async (tenantId, id, note, actor = {}) => {
 const pendingCount = (tenantId) => db.Outbound.count({ where: { tenant_id: tenantId, status: 'pending_outbound' } }).catch(() => 0);
 
 module.exports = {
-  TYPES, STATUSES, createForGrn, backfillFromGrns, list, getById, update,
+  TYPES, STATUSES, availableBatches, create, list, getById, update,
   requestDelivery, confirmDelivery, requestReschedule, pendingCount,
 };
