@@ -88,7 +88,7 @@ const logMovement = (tenantId, batchId, data, userId, transaction) => db.Warehou
   tenant_id: tenantId, batch_id: batchId, user_id: userId || null, ...data,
 }, { transaction });
 
-/** Receipt / batch references come from the GRN number: GRN-2026-0007 -> INW-2026-0007 / BATCH-2026-0007-1. */
+/** Receipt / batch references come from the GRN number: GRN-7 -> INW-7 / BATCH-7-1. */
 const codesFor = (grn, index, count) => {
   const tail = String(grn.grn_number || `${grn.id}`).replace(/^GRN-?/i, '');
   return { receipt: `INW-${tail}`, batch: count > 1 || index > 0 ? `BATCH-${tail}-${index + 1}` : `BATCH-${tail}-1` };
@@ -289,7 +289,8 @@ const availableActions = (batch) => {
 };
 
 const scan = async (tenantId, code) => {
-  const c = String(code || '').trim();
+  // Labels printed before the numbers were shortened (BATCH-2026-0007-1) still scan.
+  const c = String(code || '').trim().replace(/^(BATCH|INW)-20d{2}-0*(d+)/i, '$1-$2');
   if (!c) throw ApiError.badRequest('Scan or type a batch code');
   const row = await db.WarehouseBatch.findOne({ where: { tenant_id: tenantId, [Op.or]: [{ batch_code: c }, { receipt_code: c }] }, attributes: ['id'] });
   if (!row) throw ApiError.notFound('No material found for this code');

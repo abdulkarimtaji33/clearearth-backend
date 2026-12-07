@@ -53,20 +53,13 @@ const grnIncludes = [
   },
 ];
 
+/** GRN-1, GRN-2, ... (no year, no zero padding). */
 async function nextGrnNumber(tenantId, transaction) {
-  const year = new Date().getFullYear();
-  const prefix = `GRN-${year}-`;
   const [rows] = await db.sequelize.query(
-    `SELECT grn_number FROM grns WHERE tenant_id = ? AND grn_number LIKE ? ORDER BY grn_number DESC LIMIT 1`,
-    { replacements: [tenantId, `${prefix}%`], transaction }
+    "SELECT MAX(CAST(SUBSTRING(grn_number, 5) AS UNSIGNED)) AS last FROM grns WHERE tenant_id = ? AND grn_number REGEXP '^GRN-[0-9]+$'",
+    { replacements: [tenantId], transaction }
   );
-  let seq = 1;
-  if (rows?.[0]?.grn_number) {
-    const parts = String(rows[0].grn_number).split('-');
-    const last = parseInt(parts[parts.length - 1], 10);
-    if (Number.isFinite(last)) seq = last + 1;
-  }
-  return `${prefix}${String(seq).padStart(4, '0')}`;
+  return `GRN-${(Number(rows?.[0]?.last) || 0) + 1}`;
 }
 
 async function incrementInventory(tenantId, materialTypeId, quantity, unitOfMeasure, transaction) {

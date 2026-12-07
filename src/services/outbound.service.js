@@ -173,10 +173,19 @@ const list = async (tenantId, filters = {}) => {
   return { rows: rows.map((r) => r.get({ plain: true })), total: count };
 };
 
+const parseTags = (raw) => {
+  if (raw == null) return null;
+  try { const list = JSON.parse(raw); return Array.isArray(list) ? list : null; } catch (_) { return null; }
+};
+
 const getById = async (tenantId, id) => {
   const row = await db.Outbound.findOne({ where: { id, tenant_id: tenantId }, include: includes });
   if (!row) throw ApiError.notFound('Outbound entry not found');
   const plain = row.get({ plain: true });
+  for (const item of plain.items || []) {
+    item.batch_tags = (item.batch?.tags || []).map((t) => t.name);
+    item.pdf_tags = parseTags(item.pdf_tags);
+  }
   plain.events = (await db.OutboundEvent.findAll({
     where: { outbound_id: id }, order: [['id', 'DESC']],
     include: [{ model: db.User, as: 'user', attributes: ['id', 'first_name', 'last_name'], required: false }],
@@ -324,6 +333,28 @@ const update = async (tenantId, id, body, actor = {}) => {
   }
 };
 
+/** Chooses what is printed on the gatepass. Material tracking tags are never touched. */
+const setGatepassTags = async (tenantId, id, items, actor = {}) => {
+  const row = await db.Outbound.findOne({ where: { id, tenant_id: tenantId } });
+  if (!row) throw ApiError.notFound('Outbound entry not found');
+  if (!Array.isArray(items) || !items.length) throw ApiError.badRequest('Nothing to save');
+  await db.sequelize.transaction(async (t) => {
+    for (const entry of items) {
+      let tags = null;
+      if (entry.tags !== null && entry.tags !== undefined) {
+        if (!Array.isArray(entry.tags)) throw ApiError.badRequest('Tags must be a list');
+        const seen = new Map();
+        entry.tags.map((x) => String(x || '').trim().slice(0, 40)).filter(Boolean).forEach((x) => { if (!seen.has(x.toLowerCase())) seen.set(x.toLowerCase(), x); });
+        if (seen.size > 15) throw ApiError.badRequest('At most 15 tags can be printed on one line');
+        tags = JSON.stringify([...seen.values()]);
+      }
+      await db.OutboundItem.update({ pdf_tags: tags }, { where: { id: Number(entry.id) || 0, outbound_id: row.id }, transaction: t });
+    }
+    await addEvent(row.id, actor.userId, 'gatepass_tags', 'Tags printed on the gatepass changed', t);
+  });
+  return getById(tenantId, id);
+};
+
 // ── Delivery date: sales request, operations confirm or ask for another date ──────────────────────
 const requestDelivery = async (tenantId, id, { date, notes }, actor = {}) => {
   if (!date) throw ApiError.badRequest('Choose the delivery date');
@@ -358,6 +389,6 @@ const requestReschedule = async (tenantId, id, note, actor = {}) => {
 const pendingCount = (tenantId) => db.Outbound.count({ where: { tenant_id: tenantId, status: 'pending_outbound' } }).catch(() => 0);
 
 module.exports = {
-  TYPES, STATUSES, availableBatches, create, list, getById, update,
+  setGatepassTags, TYPES, STATUSES, availableBatches, create, list, getById, update,
   requestDelivery, confirmDelivery, requestReschedule, pendingCount,
 };

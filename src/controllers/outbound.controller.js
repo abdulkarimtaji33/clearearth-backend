@@ -62,4 +62,6 @@ const availableBatches = asyncHandler(async (req, res) => ApiResponse.success(re
 
 const create = asyncHandler(async (req, res) => ApiResponse.created(res, await outboundService.create(req.tenant.id, req.body, actor(req)), 'Outbound created'));
 
-module.exports = { availableBatches, create, parties, list, getById, update, requestDelivery, confirmDelivery, requestReschedule, getPdf };
+const gatepassTags = asyncHandler(async (req, res) => ApiResponse.success(res, await outboundService.setGatepassTags(req.tenant.id, req.params.id, req.body.items, actor(req)), 'Gatepass tags saved'));
+
+module.exports = { gatepassTags, availableBatches, create, parties, list, getById, update, requestDelivery, confirmDelivery, requestReschedule, getPdf };

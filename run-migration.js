@@ -4144,6 +4144,8 @@ async function runMigration() {
       if (made) console.log(`  Warehouse tracking: created ${made} batches from approved GRNs`);
     } catch (e) { console.warn('  warehouse backfill:', e.message); }
 
+    // Which tags are printed on the gatepass, per line (NULL = the warehouse tags as they are).
+    try { await db.sequelize.query('ALTER TABLE outbound_items ADD COLUMN pdf_tags TEXT NULL'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  outbound_items.pdf_tags:', e.message); }
     // Outbound entries are built from warehouse batches (not one per GRN).
     try { await db.sequelize.query('ALTER TABLE outbounds MODIFY grn_id INT NULL'); } catch (e) { console.warn('  outbounds.grn_id:', e.message); }
     try {
@@ -4153,6 +4155,21 @@ async function runMigration() {
     try { await db.sequelize.query('ALTER TABLE outbound_items ADD COLUMN warehouse_batch_id INT NULL, ADD INDEX idx_oi_batch (warehouse_batch_id)'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  outbound_items.warehouse_batch_id:', e.message); }
 
     restoreQuery();
+
+    // Short GRN / batch numbers: GRN-2026-0006 -> GRN-6, BATCH-2026-0006-1-A -> BATCH-6-1-A (also where quoted in notes).
+    // Only old-style values match, so running this again changes nothing.
+    console.log('Shortening GRN and batch numbers...');
+    const shortenSql = (tbl, col) => `UPDATE ${tbl} SET ${col} = REGEXP_REPLACE(${col}, '(GRN|BATCH|INW)-20[0-9]{2}-0*([0-9]+)', ?) WHERE ${col} REGEXP '(GRN|BATCH|INW)-20[0-9]{2}-[0-9]+'`;
+    for (const [tbl, col] of [
+      ['grns', 'grn_number'], ['warehouse_batches', 'batch_code'], ['warehouse_batches', 'receipt_code'], ['warehouse_movements', 'notes'],
+      ['outbound_events', 'detail'], ['certificate_requests', 'grn_no'], ['notifications', 'message'], ['notifications', 'title'],
+    ]) {
+      try {
+        // The back-reference replacement is bound as a parameter so no escaping layer can eat its backslashes.
+        const bs = String.fromCharCode(92);
+        await db.sequelize.query(shortenSql(tbl, col), { replacements: [`${bs}1-${bs}2`] });
+      } catch (e) { console.warn(`  shorten ${tbl}.${col}:`, e.message); }
+    }
 
     // outbound.read / outbound.update may already exist from an older seed, so the catalog's "inherit" rule does
     // not grant them. One time only (so later edits in the Roles screen are never overridden), give them to every

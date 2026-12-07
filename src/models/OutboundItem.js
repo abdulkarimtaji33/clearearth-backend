@@ -13,6 +13,7 @@ module.exports = (sequelize, DataTypes) => {
       quantity: { type: DataTypes.DECIMAL(15, 2), allowNull: false, defaultValue: 0 },
       unit_value: { type: DataTypes.DECIMAL(15, 2), allowNull: true, comment: 'Sale price per unit / Value of Material (VoM) for free-of-cost stock' },
       notes: { type: DataTypes.TEXT, allowNull: true },
+      pdf_tags: { type: DataTypes.TEXT, allowNull: true, comment: 'JSON list of tags to print on the gatepass; NULL = warehouse tags' },
     },
     { tableName: 'outbound_items', timestamps: true, paranoid: false, underscored: true }
   );
