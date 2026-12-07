@@ -776,7 +776,12 @@ async function generateGatepassPdf(outboundId, tenantId) {
   if (party?.id) {
     party = (isSale ? await db.Company.findByPk(party.id) : await db.Supplier.findByPk(party.id)) || party;
   }
-  const rows = (ob.items || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.item_name)}</td><td>${escapeHtml(it.batch?.batch_code || '-')}</td><td>${escapeHtml(it.unit_of_measure || '')}</td><td class="r">${formatNum(it.quantity)}</td></tr>`).join('');
+  const rows = (ob.items || []).map((it, i) => {
+    const tags = (it.batch?.tags || []).map((t) => `<span class="tag">${escapeHtml(t.name)}</span>`).join('') || '-';
+    // 25.00 reads as "25 Piece"; real decimals are kept.
+    const quantity = `${Number(it.quantity).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${it.unit_of_measure || ''}`.trim();
+    return `<tr><td>${i + 1}</td><td>${escapeHtml(it.item_name)}</td><td>${escapeHtml(it.batch?.batch_code || '-')}</td><td>${escapeHtml(it.batch?.grn?.grn_number || '-')}</td><td>${tags}</td><td class="r">${escapeHtml(quantity)}</td></tr>`;
+  }).join('');
   const html = renderTemplate(path.join(__dirname, '../templates/gatepass.html'), {
     logoDataUri: getLogoDataUri(),
     fromCompany: tenant.company_name || 'Clear Earth Recycling LLC',

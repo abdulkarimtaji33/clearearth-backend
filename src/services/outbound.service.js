@@ -43,6 +43,7 @@ const includes = [
         model: db.WarehouseBatch, as: 'batch', attributes: ['id', 'batch_code', 'status', 'handling_category', 'customer_name'], required: false,
         // Each line shows where its own material came from (lines can come from different GRNs).
         include: [
+          warehouse.tagInclude,
           { model: db.Grn, as: 'grn', attributes: ['id', 'grn_number', 'work_order_id', 'disposed_without_facility'], required: false, include: [{ model: db.StorageFacility, as: 'storageFacility', attributes: ['id', 'name'], required: false }] },
           { model: db.Deal, as: 'deal', attributes: ['id', 'deal_number', 'title'], required: false },
         ],
