@@ -88,10 +88,17 @@ const logMovement = (tenantId, batchId, data, userId, transaction) => db.Warehou
   tenant_id: tenantId, batch_id: batchId, user_id: userId || null, ...data,
 }, { transaction });
 
-/** Receipt / batch references come from the GRN number: GRN-7 -> INW-7 / BATCH-7-1. */
-const codesFor = (grn, index, count) => {
+/** Short readable part of a batch code from the item name: "Laptop - Dell" -> "laptop-dell". */
+const itemSlug = (name) => String(name || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '') || 'item';
+
+/** Receipt / batch references come from the GRN number and the item: GRN-7 -> INW-7 / BATCH-7-laptop. Same item twice gets -2. */
+const codesFor = (grn, item, used = new Set()) => {
   const tail = String(grn.grn_number || `${grn.id}`).replace(/^GRN-?/i, '');
-  return { receipt: `INW-${tail}`, batch: count > 1 || index > 0 ? `BATCH-${tail}-${index + 1}` : `BATCH-${tail}-1` };
+  const base = `BATCH-${tail}-${itemSlug(item.item_name)}`;
+  let batch = base;
+  for (let n = 2; used.has(batch); n += 1) batch = `${base}-${n}`;
+  used.add(batch);
+  return { receipt: `INW-${tail}`, batch };
 };
 
 /** One batch per GRN line, created when the GRN is approved (idempotent: lines that already have a batch are skipped). */
@@ -110,11 +117,12 @@ const createForGrn = async (tenantId, grnId, userId = null) => {
   const pending = await tagByName(tenantId, 'Pending Inspection');
   const ewaste = await tagByName(tenantId, 'E-Waste');
   let created = 0;
+  const usedCodes = new Set((await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, grn_id: grn.id, parent_batch_id: null }, attributes: ['batch_code'] })).map((b) => b.batch_code));
   for (let i = 0; i < grn.items.length; i++) {
     const item = grn.items[i];
     const exists = await db.WarehouseBatch.findOne({ where: { tenant_id: tenantId, grn_item_id: item.id, parent_batch_id: null } });
     if (exists) continue;
-    const codes = codesFor(grn, i, grn.items.length);
+    const codes = codesFor(grn, item, usedCodes);
     const batch = await db.WarehouseBatch.create({
       tenant_id: tenantId,
       batch_code: codes.batch,
@@ -168,6 +176,7 @@ const batchWhere = (tenantId, f = {}) => {
   if (f.status) where.status = f.status;
   if (f.location) where.location = { [Op.like]: `%${f.location}%` };
   if (f.customer) where.customer_name = { [Op.like]: `%${f.customer}%` };
+  if (f.grnId) where.grn_id = Number(f.grnId);
   if (f.batch) where.batch_code = { [Op.like]: `%${f.batch}%` };
   if (f.search) {
     const s = `%${String(f.search).trim()}%`;
@@ -237,7 +246,7 @@ const list = async (tenantId, filters = {}) => {
     return {
       key: k,
       is_receipt: Boolean(first.grn_id),
-      batch_code: first.grn_id ? String(first.batch_code).replace(/-\d+$/, '') : first.batch_code,
+      batch_code: first.grn_id && first.receipt_code ? String(first.receipt_code).replace(/^INW-/i, 'BATCH-') : first.batch_code,
       receipt_code: first.receipt_code,
       grn: first.grn || null,
       customer_name: first.customer_name,
@@ -290,9 +299,18 @@ const availableActions = (batch) => {
 
 const scan = async (tenantId, code) => {
   // Labels printed before the numbers were shortened (BATCH-2026-0007-1) still scan.
-  const c = String(code || '').trim().replace(/^(BATCH|INW)-20d{2}-0*(d+)/i, '$1-$2');
+  const c = String(code || '').trim().replace(/^(BATCH|INW)-20\d{2}-0*(\d+)/i, '$1-$2');
   if (!c) throw ApiError.badRequest('Scan or type a batch code');
-  const row = await db.WarehouseBatch.findOne({ where: { tenant_id: tenantId, [Op.or]: [{ batch_code: c }, { receipt_code: c }] }, attributes: ['id'] });
+  let row = await db.WarehouseBatch.findOne({ where: { tenant_id: tenantId, [Op.or]: [{ batch_code: c }, { receipt_code: c }] }, attributes: ['id'] });
+  if (!row) {
+    // Labels printed with the line number (BATCH-5-1, BATCH-5-1-A) still scan: line 1 of GRN-5.
+    const m = c.match(/^BATCH-(\d+)-(\d+)(-[A-Z]+\d*)?$/i);
+    if (m) {
+      const items = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, receipt_code: `INW-${m[1]}`, parent_batch_id: null }, order: [['id', 'ASC']], attributes: ['id', 'batch_code'] });
+      const hit = items[Number(m[2]) - 1];
+      if (hit) row = await db.WarehouseBatch.findOne({ where: { tenant_id: tenantId, batch_code: `${hit.batch_code}${(m[3] || '').toUpperCase()}` }, attributes: ['id'] }) || hit;
+    }
+  }
   if (!row) throw ApiError.notFound('No material found for this code');
   return getById(tenantId, row.id);
 };
@@ -435,9 +453,11 @@ const summary = async (tenantId) => {
   const byStatus = await db.WarehouseBatch.findAll({
     where: { tenant_id: tenantId, parent_batch_id: null }, attributes: ['status', [db.sequelize.fn('COUNT', db.sequelize.col('id')), 'n']], group: ['status'], raw: true,
   });
-  const [receivedToday, pendingInspection] = await Promise.all([
+  const [receivedToday, pendingInspection, inStock, soldThisMonth] = await Promise.all([
     db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: null, received_at: { [Op.gte]: dayStart } } }),
     db.WarehouseBatch.count({ where: { tenant_id: tenantId, status: 'inspection_pending' } }),
+    db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: null, status: { [Op.notIn]: FINAL } } }),
+    db.WarehouseMovement.count({ where: { tenant_id: tenantId, action: 'sell', created_at: { [Op.gte]: new Date(dayStart.getFullYear(), dayStart.getMonth(), 1) } } }),
   ]);
   const blockedRows = await db.sequelize.query(
     'SELECT COUNT(DISTINCT bt.batch_id) AS n FROM warehouse_batch_tags bt JOIN warehouse_tags t ON t.id = bt.tag_id JOIN warehouse_batches b ON b.id = bt.batch_id WHERE t.blocks_processing = 1 AND b.tenant_id = ?',
@@ -449,6 +469,8 @@ const summary = async (tenantId) => {
   return {
     receivedToday,
     pendingInspection,
+    inStock,
+    soldThisMonth,
     blocked: Number(blockedRows[0]?.n || 0),
     byStatus: byStatus.map((r) => ({ status: r.status, label: STATUSES[r.status] || r.status, count: Number(r.n) })),
     byLocation: byLocation.map((r) => ({ location: r.location || 'No location', count: Number(r.n) })),

@@ -4171,6 +4171,31 @@ async function runMigration() {
       } catch (e) { console.warn(`  shorten ${tbl}.${col}:`, e.message); }
     }
 
+    // Batch codes name the item instead of its line number: BATCH-5-1 -> BATCH-5-laptop, BATCH-5-1-A -> BATCH-5-laptop-A.
+    // Only codes still ending in a line number match, so running this again changes nothing.
+    console.log('Renaming batch codes to use the item name...');
+    try {
+      const slug = (name) => String(name || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '') || 'item';
+      const [olds] = await db.sequelize.query("SELECT id, batch_code, item_name FROM warehouse_batches WHERE parent_batch_id IS NULL AND grn_id IS NOT NULL AND batch_code REGEXP '^BATCH-[0-9]+-[0-9]+$' ORDER BY grn_id, id");
+      const taken = new Set((await db.sequelize.query('SELECT batch_code FROM warehouse_batches', { type: db.sequelize.QueryTypes.SELECT })).map((r) => r.batch_code));
+      for (const b of olds) {
+        const tail = b.batch_code.match(/^BATCH-([0-9]+)-/)[1];
+        const base = `BATCH-${tail}-${slug(b.item_name)}`;
+        let next = base;
+        for (let n = 2; taken.has(next); n += 1) next = `${base}-${n}`;
+        taken.add(next);
+        await db.sequelize.query('UPDATE warehouse_batches SET batch_code = CONCAT(?, SUBSTRING(batch_code, ?)) WHERE id = ? OR (parent_batch_id = ? AND batch_code LIKE ?)', { replacements: [next, b.batch_code.length + 1, b.id, b.id, `${b.batch_code}-%`] });
+        // The same code quoted in notes / events / notifications (whole code only: not followed by another digit).
+        const re = `${b.batch_code}([^0-9]|$)`;
+        for (const [tbl, col] of [['warehouse_movements', 'notes'], ['outbound_events', 'detail'], ['notifications', 'message'], ['notifications', 'title']]) {
+          try {
+            await db.sequelize.query(`UPDATE ${tbl} SET ${col} = REGEXP_REPLACE(${col}, ?, ?) WHERE ${col} REGEXP ?`, { replacements: [re, next + String.fromCharCode(92) + '1', re] });
+          } catch (e) { console.warn(`  rename ${tbl}.${col}:`, e.message); }
+        }
+      }
+      console.log(`  ${olds.length} batch code(s) renamed`);
+    } catch (e) { console.warn('  batch rename:', e.message); }
+
     // outbound.read / outbound.update may already exist from an older seed, so the catalog's "inherit" rule does
     // not grant them. One time only (so later edits in the Roles screen are never overridden), give them to every
     // role that already holds the GRN equivalent. Runs after restoreQuery() because role_permissions writes are

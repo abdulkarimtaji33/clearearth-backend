@@ -235,7 +235,17 @@ const listInventoryItems = async (tenantId, filters = {}) => {
     distinct: true,
   });
 
-  return { items: rows.map((r) => r.get({ plain: true })), total: count };
+  // Quantity across every matching row (not just this page), one total per unit of measure.
+  const sums = await db.GrnItem.findAll({
+    where: itemWhere,
+    include: [{ model: db.Grn, as: 'grn', where: grnWhere, required: true, attributes: [] }],
+    attributes: ['unit_of_measure', [db.sequelize.fn('SUM', db.sequelize.col('GrnItem.quantity')), 'qty']],
+    group: ['GrnItem.unit_of_measure'],
+    raw: true,
+  });
+  const totals = sums.map((s) => ({ unit: s.unit_of_measure || '', quantity: Number(s.qty) || 0 })).filter((s) => s.quantity > 0);
+
+  return { items: rows.map((r) => r.get({ plain: true })), total: count, totals };
 };
 
 /** Stock on hand: aggregated inventory rows (populated on GRN approval). */

@@ -50,6 +50,7 @@ const listInventory = asyncHandler(async (req, res) => {
     page: pagination.page,
     pageSize: pagination.pageSize,
     totalItems: result.total,
+    summary: { totals: result.totals },
   });
 });
 

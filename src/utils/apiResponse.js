@@ -52,6 +52,7 @@ class ApiResponse {
         hasNext: pagination.page < Math.ceil(pagination.totalItems / pagination.pageSize),
         hasPrev: pagination.page > 1,
       },
+      ...(pagination.summary ? { summary: pagination.summary } : {}),
       timestamp: new Date().toISOString(),
     });
   }
