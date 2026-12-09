@@ -88,8 +88,8 @@ const logMovement = (tenantId, batchId, data, userId, transaction) => db.Warehou
   tenant_id: tenantId, batch_id: batchId, user_id: userId || null, ...data,
 }, { transaction });
 
-/** Short readable part of a batch code from the item name: "Laptop - Dell" -> "laptop-dell". */
-const itemSlug = (name) => String(name || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '') || 'item';
+/** Short readable part of a batch code from the item name (the product, before any " - detail"): "Laptop - Dell" -> "laptop". */
+const itemSlug = (name) => String(name || 'item').split(/\s+[-–]\s+/)[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '') || 'item';
 
 /** Receipt / batch references come from the GRN number and the item: GRN-7 -> INW-7 / BATCH-7-laptop. Same item twice gets -2. */
 const codesFor = (grn, item, used = new Set()) => {

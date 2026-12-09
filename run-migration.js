@@ -4175,15 +4175,19 @@ async function runMigration() {
     // Only codes still ending in a line number match, so running this again changes nothing.
     console.log('Renaming batch codes to use the item name...');
     try {
-      const slug = (name) => String(name || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '') || 'item';
-      const [olds] = await db.sequelize.query("SELECT id, batch_code, item_name FROM warehouse_batches WHERE parent_batch_id IS NULL AND grn_id IS NOT NULL AND batch_code REGEXP '^BATCH-[0-9]+-[0-9]+$' ORDER BY grn_id, id");
+      const slug = (name) => String(name || 'item').split(/\s+[-–]\s+/)[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '') || 'item';
+      const [olds] = await db.sequelize.query("SELECT id, batch_code, item_name FROM warehouse_batches WHERE parent_batch_id IS NULL AND grn_id IS NOT NULL AND batch_code REGEXP '^BATCH-[0-9]+-' ORDER BY grn_id, id");
       const taken = new Set((await db.sequelize.query('SELECT batch_code FROM warehouse_batches', { type: db.sequelize.QueryTypes.SELECT })).map((r) => r.batch_code));
+      let renamed = 0;
       for (const b of olds) {
         const tail = b.batch_code.match(/^BATCH-([0-9]+)-/)[1];
         const base = `BATCH-${tail}-${slug(b.item_name)}`;
+        if (b.batch_code === base || new RegExp('^' + base + '-[0-9]+$').test(b.batch_code)) continue; // already named after the item
+        taken.delete(b.batch_code);
         let next = base;
         for (let n = 2; taken.has(next); n += 1) next = `${base}-${n}`;
         taken.add(next);
+        renamed += 1;
         await db.sequelize.query('UPDATE warehouse_batches SET batch_code = CONCAT(?, SUBSTRING(batch_code, ?)) WHERE id = ? OR (parent_batch_id = ? AND batch_code LIKE ?)', { replacements: [next, b.batch_code.length + 1, b.id, b.id, `${b.batch_code}-%`] });
         // The same code quoted in notes / events / notifications (whole code only: not followed by another digit).
         const re = `${b.batch_code}([^0-9]|$)`;
@@ -4193,7 +4197,7 @@ async function runMigration() {
           } catch (e) { console.warn(`  rename ${tbl}.${col}:`, e.message); }
         }
       }
-      console.log(`  ${olds.length} batch code(s) renamed`);
+      console.log(`  ${renamed} batch code(s) renamed`);
     } catch (e) { console.warn('  batch rename:', e.message); }
 
     // outbound.read / outbound.update may already exist from an older seed, so the catalog's "inherit" rule does
