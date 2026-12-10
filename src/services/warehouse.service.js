@@ -199,7 +199,10 @@ const batchWhere = (tenantId, f = {}) => {
   if (f.batch) where.batch_code = { [Op.like]: `%${f.batch}%` };
   if (f.search) {
     const s = `%${String(f.search).trim()}%`;
-    where[Op.or] = [{ batch_code: { [Op.like]: s } }, { receipt_code: { [Op.like]: s } }, { item_name: { [Op.like]: s } }, { customer_name: { [Op.like]: s } }];
+    where[Op.or] = [
+      { batch_code: { [Op.like]: s } }, { receipt_code: { [Op.like]: s } }, { item_name: { [Op.like]: s } }, { customer_name: { [Op.like]: s } },
+      { grn_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM grns WHERE tenant_id = ${Number(tenantId)} AND grn_number LIKE ${db.sequelize.escape(s)})`) } },
+    ];
   }
   if (f.dateFrom || f.dateTo) {
     where.received_at = {};
@@ -239,10 +242,9 @@ const list = async (tenantId, filters = {}) => {
   const rootIds = [...new Set(matched.map((m) => m.parent_batch_id || m.id))];
   if (!rootIds.length) return { batches: [], total: 0 };
   const roots = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, id: { [Op.in]: rootIds } }, attributes: ['id', 'grn_id'], raw: true });
-  const keyOf = (r) => (r.grn_id ? `g${r.grn_id}` : `b${r.id}`);
-  const groups = new Map();
-  roots.forEach((r) => { const k = keyOf(r); groups.set(k, Math.max(groups.get(k) || 0, r.id)); });
-  const orderedKeys = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k]) => k);
+  // One entry per item batch (newest GRN first, a GRN's items in order).
+  const keyOf = (r) => `b${r.id}`;
+  const orderedKeys = [...roots].sort((a, b) => (b.grn_id || 0) - (a.grn_id || 0) || a.id - b.id).map(keyOf);
   const start = Number(offset) || 0;
   const pageKeys = Number(limit) ? orderedKeys.slice(start, start + Number(limit)) : orderedKeys;
   const pageKeySet = new Set(pageKeys);
@@ -259,6 +261,11 @@ const list = async (tenantId, filters = {}) => {
     b.allocated_quantity = b.children.reduce((sum, c) => sum + (Number(c.quantity) || 0), 0);
     return b;
   });
+  // Material type of every batch (and its groups), from the GRN item it came from.
+  const itemIds = [...new Set(lines.flatMap((l) => [l.grn_item_id, ...(l.children || []).map((c) => c.grn_item_id)]).filter(Boolean))];
+  const typeRows = itemIds.length ? await db.GrnItem.findAll({ where: { id: itemIds }, attributes: ['id'], include: [{ model: db.MaterialType, as: 'materialType', attributes: ['display_name', 'value'], required: false }] }) : [];
+  const typeOf = new Map(typeRows.map((t) => [t.id, t.materialType?.display_name || t.materialType?.value || null]));
+  lines.forEach((l) => { l.material_type = typeOf.get(l.grn_item_id) || null; (l.children || []).forEach((c) => { c.material_type = typeOf.get(c.grn_item_id) || null; }); });
   const byKey = new Map();
   lines.forEach((l) => { const k = keyOf(l); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(l); });
   const batches = pageKeys.map((k) => {
@@ -471,6 +478,17 @@ const split = async (tenantId, id, user, groups) => {
   return getById(tenantId, id);
 };
 
+/** Customers and locations that exist on the batches this user may see, for the filter dropdowns. */
+const filterOptions = async (tenantId, typeIds = null) => {
+  const rows = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, ...typeLimitWhere(typeIds) }, attributes: ['customer_name', 'location'], raw: true });
+  const facilities = await db.StorageFacility.findAll({ where: { tenant_id: tenantId, is_active: true }, attributes: ['name'], raw: true });
+  const sorted = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
+  return {
+    customers: sorted(rows.map((r) => r.customer_name)),
+    locations: sorted([...facilities.map((f) => f.name), ...rows.map((r) => r.location)]),
+  };
+};
+
 const summary = async (tenantId, typeIds = null) => {
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
   const lim = typeLimitWhere(typeIds);
@@ -552,5 +570,5 @@ const takeOut = async (tenantId, batchId, quantity, { status, action, notes, use
 module.exports = {
   takeOut, leaveBlocker, decorate, tagInclude,
   STATUSES, CATEGORIES, ACTIONS, TAG_GROUPS,
-  listTags, createTag, createForGrn, backfillFromGrns, list, getById, scan, addTag, removeTag, performAction, split, summary, assertBatchAccess,
+  listTags, createTag, createForGrn, backfillFromGrns, list, getById, scan, addTag, removeTag, performAction, split, summary, assertBatchAccess, filterOptions,
 };

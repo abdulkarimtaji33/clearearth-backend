@@ -17,6 +17,7 @@ const meta = asyncHandler(async (req, res) => ApiResponse.success(res, {
   materialTypeIds: typeIds(req),
 }));
 
+const filterOptions = asyncHandler(async (req, res) => ApiResponse.success(res, await service.filterOptions(req.tenant.id, typeIds(req))));
 const summary = asyncHandler(async (req, res) => ApiResponse.success(res, await service.summary(req.tenant.id, typeIds(req))));
 
 const tags = asyncHandler(async (req, res) => ApiResponse.success(res, await service.listTags(req.tenant.id)));
@@ -56,4 +57,4 @@ const qr = asyncHandler(async (req, res) => {
   return res.send(png);
 });
 
-module.exports = { meta, summary, tags, createTag, list, getById, scan, addTag, removeTag, action, split, qr };
+module.exports = { meta, filterOptions, summary, tags, createTag, list, getById, scan, addTag, removeTag, action, split, qr };
