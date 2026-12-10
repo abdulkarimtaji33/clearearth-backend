@@ -171,8 +171,27 @@ const decorate = (row) => {
   return b;
 };
 
+/**
+ * Roles can be limited to some material types (Roles > Data scope). These helpers turn the allowed type ids into SQL
+ * restrictions on batches (via the GRN item a batch came from). null = no limit. A batch with no GRN item has no
+ * material type, so a limited role does not see it.
+ */
+const safeIds = (typeIds) => (typeIds || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0).join(',') || '0';
+const itemsOfTypes = (typeIds) => `SELECT id FROM grn_items WHERE material_type_id IN (${safeIds(typeIds)})`;
+const batchTypeLimit = (typeIds, col = '`WarehouseBatch`.`grn_item_id`') => (typeIds ? db.sequelize.literal(`${col} IN (${itemsOfTypes(typeIds)})`) : null);
+const typeLimitWhere = (typeIds, col) => (typeIds ? { [Op.and]: [batchTypeLimit(typeIds, col)] } : {});
+
+/** 404 when the batch is outside the material types this user may see. */
+const assertBatchAccess = async (tenantId, id, typeIds) => {
+  if (!typeIds) return;
+  const row = await db.WarehouseBatch.findOne({ where: { id, tenant_id: tenantId }, attributes: ['id', 'grn_item_id'] });
+  const allowed = row && row.grn_item_id ? await db.GrnItem.count({ where: { id: row.grn_item_id, material_type_id: typeIds } }) : 0;
+  if (!allowed) throw ApiError.notFound('Batch not found');
+};
+
 const batchWhere = (tenantId, f = {}) => {
   const where = { tenant_id: tenantId };
+  if (f.typeIds) where[Op.and] = [batchTypeLimit(f.typeIds)];
   if (f.status) where.status = f.status;
   if (f.location) where.location = { [Op.like]: `%${f.location}%` };
   if (f.customer) where.customer_name = { [Op.like]: `%${f.customer}%` };
@@ -452,23 +471,24 @@ const split = async (tenantId, id, user, groups) => {
   return getById(tenantId, id);
 };
 
-const summary = async (tenantId) => {
+const summary = async (tenantId, typeIds = null) => {
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const lim = typeLimitWhere(typeIds);
   const byStatus = await db.WarehouseBatch.findAll({
-    where: { tenant_id: tenantId, parent_batch_id: null }, attributes: ['status', [db.sequelize.fn('COUNT', db.sequelize.col('id')), 'n']], group: ['status'], raw: true,
+    where: { tenant_id: tenantId, parent_batch_id: null, ...lim }, attributes: ['status', [db.sequelize.fn('COUNT', db.sequelize.col('id')), 'n']], group: ['status'], raw: true,
   });
   const [receivedToday, pendingInspection, inStock, soldThisMonth] = await Promise.all([
-    db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: null, received_at: { [Op.gte]: dayStart } } }),
-    db.WarehouseBatch.count({ where: { tenant_id: tenantId, status: 'inspection_pending' } }),
-    db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: null, status: { [Op.notIn]: FINAL } } }),
-    db.WarehouseMovement.count({ where: { tenant_id: tenantId, action: 'sell', created_at: { [Op.gte]: new Date(dayStart.getFullYear(), dayStart.getMonth(), 1) } } }),
+    db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: null, received_at: { [Op.gte]: dayStart }, ...lim } }),
+    db.WarehouseBatch.count({ where: { tenant_id: tenantId, status: 'inspection_pending', ...lim } }),
+    db.WarehouseBatch.count({ where: { tenant_id: tenantId, parent_batch_id: null, status: { [Op.notIn]: FINAL }, ...lim } }),
+    db.WarehouseMovement.count({ where: { tenant_id: tenantId, action: 'sell', created_at: { [Op.gte]: new Date(dayStart.getFullYear(), dayStart.getMonth(), 1) }, ...(typeIds ? { [Op.and]: [db.sequelize.literal(`\`WarehouseMovement\`.\`batch_id\` IN (SELECT id FROM warehouse_batches WHERE grn_item_id IN (${itemsOfTypes(typeIds)}))`)] } : {}) } }),
   ]);
   const blockedRows = await db.sequelize.query(
-    'SELECT COUNT(DISTINCT bt.batch_id) AS n FROM warehouse_batch_tags bt JOIN warehouse_tags t ON t.id = bt.tag_id JOIN warehouse_batches b ON b.id = bt.batch_id WHERE t.blocks_processing = 1 AND b.tenant_id = ?',
+    'SELECT COUNT(DISTINCT bt.batch_id) AS n FROM warehouse_batch_tags bt JOIN warehouse_tags t ON t.id = bt.tag_id JOIN warehouse_batches b ON b.id = bt.batch_id WHERE t.blocks_processing = 1 AND b.tenant_id = ?' + (typeIds ? ` AND b.grn_item_id IN (${itemsOfTypes(typeIds)})` : ''),
     { replacements: [tenantId], type: db.sequelize.QueryTypes.SELECT }
   );
   const byLocation = await db.WarehouseBatch.findAll({
-    where: { tenant_id: tenantId, status: { [Op.notIn]: FINAL } }, attributes: ['location', [db.sequelize.fn('COUNT', db.sequelize.col('id')), 'n']], group: ['location'], raw: true,
+    where: { tenant_id: tenantId, status: { [Op.notIn]: FINAL }, ...lim }, attributes: ['location', [db.sequelize.fn('COUNT', db.sequelize.col('id')), 'n']], group: ['location'], raw: true,
   });
   return {
     receivedToday,
@@ -532,5 +552,5 @@ const takeOut = async (tenantId, batchId, quantity, { status, action, notes, use
 module.exports = {
   takeOut, leaveBlocker, decorate, tagInclude,
   STATUSES, CATEGORIES, ACTIONS, TAG_GROUPS,
-  listTags, createTag, createForGrn, backfillFromGrns, list, getById, scan, addTag, removeTag, performAction, split, summary,
+  listTags, createTag, createForGrn, backfillFromGrns, list, getById, scan, addTag, removeTag, performAction, split, summary, assertBatchAccess,
 };

@@ -4261,6 +4261,7 @@ async function runMigration() {
 
     console.log('Setting up dynamic access control (catalog, scopes, field rules, overrides)...');
     await require('./src/database/accessControl.setup').ensureAccessControl(db.sequelize, console.log);
+    try { await db.sequelize.query('ALTER TABLE role_data_scopes MODIFY scope VARCHAR(255) NOT NULL'); } catch (e) { console.warn('  role_data_scopes.scope:', e.message); }
 
     // Administrators can do everything inside their company: give admin and tenant_admin every catalog permission
     // (the platform-wide super admin dashboard excepted). Runs on every deploy so new permissions are included.
@@ -4270,6 +4271,37 @@ async function runMigration() {
         WHERE r.name IN ('admin', 'tenant_admin') AND p.is_catalog = 1 AND p.name <> 'dashboard.view_super_admin'`
     );
     console.log('  Administrator roles hold every permission');
+
+    // IT Technician: full access to material tracking, read-only on GRNs. Created once per company; if the role
+    // already exists (or was edited / renamed in the Roles screen later) it is left exactly as it is.
+    console.log('Ensuring the IT Technician role...');
+    try {
+      const [tenants] = await db.sequelize.query('SELECT id FROM tenants');
+      const grants = ['warehouse.read', 'warehouse.update', 'grn.read'];
+      let created = 0;
+      for (const t of tenants) {
+        const [[have]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM roles WHERE name = 'it_technician' AND (tenant_id = ? OR tenant_id IS NULL)", { replacements: [t.id] });
+        if (Number(have.n)) continue;
+        const role = await db.Role.create({
+          tenant_id: t.id, name: 'it_technician', display_name: 'IT Technician',
+          description: 'Full access to material tracking (tags, locations, holds, splits) and read-only access to GRNs',
+          is_system_role: false, status: 'active',
+        });
+        await db.sequelize.query(
+          'INSERT IGNORE INTO role_permissions (role_id, permission_id) SELECT ?, p.id FROM permissions p WHERE p.name IN (?)',
+          { replacements: [role.id, grants] }
+        );
+        // Sees no client / deal / quotation records (own records only, and this role owns none) and no prices.
+        await db.RoleDataScope.create({ role_id: role.id, module_key: 'crm_records', scope: 'own' });
+        await db.RoleFieldRule.create({ role_id: role.id, field_group: 'financials', visible: false });
+        // Material tracking: Electronic only (editable later under Roles > Data scope).
+        const [[electronic]] = await db.sequelize.query("SELECT id FROM material_types WHERE LOWER(value) = 'electronic' OR LOWER(display_name) = 'electronic' ORDER BY id LIMIT 1");
+        if (electronic) await db.RoleDataScope.create({ role_id: role.id, module_key: 'warehouse_material_types', scope: String(electronic.id) });
+        else console.warn('  Electronic material type not found: the IT Technician role has no material type limit yet');
+        created += 1;
+      }
+      console.log(`  ${created} IT Technician role(s) created`);
+    } catch (e) { console.warn('  IT Technician role:', e.message); }
 
     console.log('✅ Migration completed successfully!');
     process.exit(0);

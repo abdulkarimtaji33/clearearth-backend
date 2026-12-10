@@ -5,17 +5,17 @@ const { authenticate, authorize } = require('../middlewares/auth');
 
 router.use(authenticate);
 
-router.get('/meta', authorize('grn.read'), controller.meta);
-router.get('/summary', authorize('grn.read'), controller.summary);
-router.get('/tags', authorize('grn.read'), controller.tags);
-router.post('/tags', authorize('grn.update'), controller.createTag);
-router.get('/scan', authorize('grn.read'), controller.scan);
-router.get('/batches', authorize('grn.read'), controller.list);
-router.get('/batches/:id', authorize('grn.read'), controller.getById);
-router.get('/batches/:id/qr', authorize('grn.read'), controller.qr);
-router.post('/batches/:id/tags', authorize('grn.update'), controller.addTag);
-router.delete('/batches/:id/tags/:tagId', authorize('grn.update'), controller.removeTag);
-router.post('/batches/:id/actions', authorize('grn.update'), controller.action);
-router.post('/batches/:id/split', authorize('grn.update'), controller.split);
+router.get('/meta', authorize('warehouse.read', 'grn.read'), controller.meta);
+router.get('/summary', authorize('warehouse.read', 'grn.read'), controller.summary);
+router.get('/tags', authorize('warehouse.read', 'grn.read'), controller.tags);
+router.post('/tags', authorize('warehouse.update', 'grn.update'), controller.createTag);
+router.get('/scan', authorize('warehouse.read', 'grn.read'), controller.scan);
+router.get('/batches', authorize('warehouse.read', 'grn.read'), controller.list);
+router.get('/batches/:id', authorize('warehouse.read', 'grn.read'), controller.getById);
+router.get('/batches/:id/qr', authorize('warehouse.read', 'grn.read'), controller.qr);
+router.post('/batches/:id/tags', authorize('warehouse.update', 'grn.update'), controller.addTag);
+router.delete('/batches/:id/tags/:tagId', authorize('warehouse.update', 'grn.update'), controller.removeTag);
+router.post('/batches/:id/actions', authorize('warehouse.update', 'grn.update'), controller.action);
+router.post('/batches/:id/split', authorize('warehouse.update', 'grn.update'), controller.split);
 
 module.exports = router;

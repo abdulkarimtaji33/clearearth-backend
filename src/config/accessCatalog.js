@@ -32,6 +32,7 @@ const MODULES = [
   { key: 'inspection_reports', label: 'Inspection Reports', description: 'Record and approve inspection reports' },
   { key: 'operations', label: 'Operations (Work Orders)', description: 'Work orders, tasks and field operations' },
   { key: 'grn', label: 'GRN & Inventory', description: 'Goods received notes and stock' },
+  { key: 'warehouse', label: 'Material Tracking', description: 'Batches, tags, locations, splits and movement history in the warehouse' },
   { key: 'outbound', label: 'Outbound', description: 'Outbound entries, gatepasses and delivery scheduling' },
   { key: 'certificates', label: 'Certificates', description: 'Recycling / disposal certificates and carbon footprint' },
   { key: 'accounting', label: 'Accounting', description: 'Invoices, payments, expenses, ledger and bank' },
@@ -131,6 +132,8 @@ const PERMISSIONS = [
   P('grn.read', 'View GRN & inventory', 'See goods received notes and stock'),
   P('grn.create', 'Create GRN', 'Record goods received'),
   P('grn.update', 'Edit GRN', 'Edit goods received notes'),
+  P('warehouse.read', 'View material tracking', 'See batches, tags, locations, history and the inventory summary', { legacy: { inherit: ['grn.read'] } }),
+  P('warehouse.update', 'Manage material tracking', 'Add / remove tags, move and hold material, change status, split batches and manage storage facilities', { legacy: { inherit: ['grn.update'] } }),
   P('outbound.read', 'View outbound', 'See outbound entries, gatepasses and the registers', { legacy: { inherit: ['grn.read'] } }),
   P('outbound.update', 'Edit outbound', 'Set the outbound type, items and gatepass details', { legacy: { inherit: ['grn.update'] } }),
   P('outbound.schedule', 'Request delivery date', 'Request a delivery date from operations, confirm or reschedule it', { legacy: { inherit: ['grn.update', 'quotations.update', 'purchase_orders.update'] } }),
@@ -206,6 +209,14 @@ const DATA_SCOPES = [
     scopes: ['own', 'all'],
     default: 'all',
     legacy: { own: ['sales'] },
+  },
+  {
+    key: 'warehouse_material_types',
+    label: 'Material tracking · material types',
+    description: 'Limit material tracking (batches, stock, history and dashboard counts) to the chosen material types. Leave on all material types for no limit.',
+    kind: 'material_types', // the value is "all" or a comma separated list of material type ids
+    scopes: ['all'],
+    default: 'all',
   },
   {
     key: 'hr_leave',

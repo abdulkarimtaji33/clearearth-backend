@@ -8,10 +8,10 @@ router.use(authenticate);
 
 router.get('/', authorize('grn.read'), grnController.list);
 // Must come before '/:id' so 'inventory' isn't matched as a GRN id.
-router.get('/facilities', authorize('grn.read'), grnController.listFacilities);
-router.post('/facilities', authorize('grn.update'), grnController.createFacility);
-router.patch('/facilities/:facilityId', authorize('grn.update'), grnController.updateFacility);
-router.delete('/facilities/:facilityId', authorize('grn.update'), grnController.deleteFacility);
+router.get('/facilities', authorize('grn.read', 'warehouse.read'), grnController.listFacilities);
+router.post('/facilities', authorize('grn.update', 'warehouse.update'), grnController.createFacility);
+router.patch('/facilities/:facilityId', authorize('grn.update', 'warehouse.update'), grnController.updateFacility);
+router.delete('/facilities/:facilityId', authorize('grn.update', 'warehouse.update'), grnController.deleteFacility);
 router.get('/inventory', authorize('grn.read'), grnController.listInventory);
 router.get('/inventory/stock', authorize('grn.read'), grnController.stockOnHand);
 router.get('/:id', authorize('grn.read'), grnController.getById);

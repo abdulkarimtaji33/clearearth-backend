@@ -53,6 +53,15 @@ class Access {
     return this.scopes[moduleKey] || (def ? def.default : 'all');
   }
 
+  /** Material type ids this user may see in material tracking, or null when there is no limit. */
+  materialTypeIds() {
+    if (this.isSuperAdmin || this.isCompanyAdmin) return null;
+    const v = this.scope('warehouse_material_types');
+    if (!v || v === 'all') return null;
+    const ids = String(v).split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
+    return ids.length ? ids : [0]; // an unreadable value hides everything rather than showing everything
+  }
+
   hidesField(group) {
     if (this.isSuperAdmin) return false;
     return this.hiddenGroups.has(group);

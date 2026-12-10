@@ -8,7 +8,7 @@ module.exports = (sequelize, DataTypes) => {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
       role_id: { type: DataTypes.INTEGER, allowNull: false },
       module_key: { type: DataTypes.STRING(50), allowNull: false },
-      scope: { type: DataTypes.STRING(20), allowNull: false },
+      scope: { type: DataTypes.STRING(255), allowNull: false },
     },
     {
       tableName: 'role_data_scopes',

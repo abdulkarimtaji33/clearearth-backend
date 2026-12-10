@@ -40,11 +40,21 @@ const resolvePermissions = async (list = []) => {
   return db.Permission.findAll({ where });
 };
 
-const sanitizeScopes = (scopes = {}) => {
+const sanitizeScopes = async (scopes = {}) => {
   const out = {};
   for (const def of catalog.DATA_SCOPES) {
     const v = scopes[def.key];
     if (v == null) continue;
+    if (def.kind === 'material_types') {
+      // "all" (no limit) or a list of existing material type ids
+      if (v === 'all' || v === '') { out[def.key] = 'all'; continue; }
+      const ids = [...new Set(String(v).split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+      if (!ids.length) throw ApiError.badRequest(`Choose at least one material type for ${def.label}, or choose all material types`);
+      const found = await db.MaterialType.count({ where: { id: ids } });
+      if (found !== ids.length) throw ApiError.badRequest(`One of the material types chosen for ${def.label} no longer exists`);
+      out[def.key] = ids.sort((a, b) => a - b).join(',');
+      continue;
+    }
     if (!def.scopes.includes(v)) throw ApiError.badRequest(`Invalid data scope "${v}" for ${def.label}`);
     out[def.key] = v;
   }
@@ -227,7 +237,7 @@ const create = async (tenantId, data, actor = {}) => {
       },
       { transaction }
     );
-    await applyAccess(role, { permissions, scopes: sanitizeScopes(scopes || {}), hiddenFieldGroups: sanitizeFieldGroups(hidden || []) }, transaction);
+    await applyAccess(role, { permissions, scopes: await sanitizeScopes(scopes || {}), hiddenFieldGroups: sanitizeFieldGroups(hidden || []) }, transaction);
     await transaction.commit();
 
     await accessAudit.log(actor, {
@@ -272,7 +282,7 @@ const saveAccess = async (tenantId, roleId, data, actor = {}) => {
 
   const before = await loadRoleAccess(role);
   const permissions = data.permissions ? await resolvePermissions(data.permissions) : null;
-  const scopes = data.scopes ? sanitizeScopes(data.scopes) : null;
+  const scopes = data.scopes ? await sanitizeScopes(data.scopes) : null;
   const hidden = data.hiddenFieldGroups ? sanitizeFieldGroups(data.hiddenFieldGroups) : null;
 
   if (permissions) {
@@ -331,7 +341,7 @@ const reset = async (tenantId, roleId, actor = {}) => {
       role,
       {
         permissions,
-        scopes: sanitizeScopes(snap.scopes || {}),
+        scopes: await sanitizeScopes(snap.scopes || {}),
         hiddenFieldGroups: sanitizeFieldGroups(snap.hiddenFieldGroups || []),
       },
       transaction
