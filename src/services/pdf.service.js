@@ -223,8 +223,9 @@ function getTermSortOrder(term) {
 // Quote validity is shown as the quote expiry in the document details, never as a term (it makes no sense on invoices).
 const isQuoteValidityTerm = (t) => /valid(ity)?\b[^.]*\bdays?|quot\w*\s+(is\s+)?valid|valid\s+for|validity/i.test(String(t.title || ''));
 
-function buildTermsSectionHtml(termsListAll) {
-  const termsList = (termsListAll || []).filter((t) => !isQuoteValidityTerm(t));
+// Every term the user added is printed. Only invoices drop quote-validity wording (it makes no sense there).
+function buildTermsSectionHtml(termsListAll, { hideQuoteValidity = false } = {}) {
+  const termsList = (termsListAll || []).filter((t) => !(hideQuoteValidity && isQuoteValidityTerm(t)));
   if (!termsList.length) return '<ul><li>No specific terms and conditions.</li></ul>';
   const items = termsList
     .sort((a, b) => getTermSortOrder(a) - getTermSortOrder(b))
@@ -883,7 +884,7 @@ async function generateProformaInvoicePdf(proformaInvoiceId, tenantId) {
   const fromAddr = [tenant.address, tenant.city].filter(Boolean).join(', ') || '-';
   const toAddr = company ? [company.address, company.city].filter(Boolean).join(', ') || '-' : '-';
 
-  const termsSectionHtml = buildTermsSectionHtml(invoice.deal?.termsList || []);
+  const termsSectionHtml = buildTermsSectionHtml(invoice.deal?.termsList || [], { hideQuoteValidity: true });
 
   const html = renderTemplate(path.join(__dirname, '../templates/proforma-invoice.html'), {
     logoDataUri: getLogoDataUri(),
