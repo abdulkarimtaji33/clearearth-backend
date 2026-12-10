@@ -202,6 +202,8 @@ const batchWhere = (tenantId, f = {}) => {
     where[Op.or] = [
       { batch_code: { [Op.like]: s } }, { receipt_code: { [Op.like]: s } }, { item_name: { [Op.like]: s } }, { customer_name: { [Op.like]: s } },
       { grn_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM grns WHERE tenant_id = ${Number(tenantId)} AND grn_number LIKE ${db.sequelize.escape(s)})`) } },
+      { grn_item_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM grn_items WHERE make LIKE ${db.sequelize.escape(s)} OR model LIKE ${db.sequelize.escape(s)} OR serial_number LIKE ${db.sequelize.escape(s)})`) } },
+      { deal_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM deals WHERE tenant_id = ${Number(tenantId)} AND (deal_number LIKE ${db.sequelize.escape(s)} OR title LIKE ${db.sequelize.escape(s)}))`) } },
     ];
   }
   if (f.dateFrom || f.dateTo) {
@@ -252,7 +254,7 @@ const list = async (tenantId, filters = {}) => {
   if (!pageRootIds.length) return { batches: [], total: orderedKeys.length };
   const rows = await db.WarehouseBatch.findAll({
     where: { tenant_id: tenantId, id: { [Op.in]: pageRootIds } },
-    include: [tagInclude, { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] }, { model: db.Grn, as: 'grn', required: false, attributes: ['id', 'grn_number'] }],
+    include: [tagInclude, { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] }, { model: db.Grn, as: 'grn', required: false, attributes: ['id', 'grn_number'] }, { model: db.Deal, as: 'deal', required: false, attributes: ['id', 'deal_number', 'title'] }],
     order: [['id', 'ASC'], [{ model: db.WarehouseBatch, as: 'children' }, 'id', 'ASC']],
   });
   const lines = rows.map((r) => {
@@ -263,9 +265,15 @@ const list = async (tenantId, filters = {}) => {
   });
   // Material type of every batch (and its groups), from the GRN item it came from.
   const itemIds = [...new Set(lines.flatMap((l) => [l.grn_item_id, ...(l.children || []).map((c) => c.grn_item_id)]).filter(Boolean))];
-  const typeRows = itemIds.length ? await db.GrnItem.findAll({ where: { id: itemIds }, attributes: ['id'], include: [{ model: db.MaterialType, as: 'materialType', attributes: ['display_name', 'value'], required: false }] }) : [];
+  const typeRows = itemIds.length ? await db.GrnItem.findAll({ where: { id: itemIds }, attributes: ['id', 'make', 'model', 'serial_number'], include: [{ model: db.MaterialType, as: 'materialType', attributes: ['display_name', 'value'], required: false }] }) : [];
   const typeOf = new Map(typeRows.map((t) => [t.id, t.materialType?.display_name || t.materialType?.value || null]));
-  lines.forEach((l) => { l.material_type = typeOf.get(l.grn_item_id) || null; (l.children || []).forEach((c) => { c.material_type = typeOf.get(c.grn_item_id) || null; }); });
+  const itemOf = new Map(typeRows.map((t) => [t.id, t]));
+  lines.forEach((l) => {
+    l.material_type = typeOf.get(l.grn_item_id) || null;
+    const it = itemOf.get(l.grn_item_id);
+    l.make = it?.make || null; l.model = it?.model || null; l.serial_number = it?.serial_number || null;
+    (l.children || []).forEach((c) => { c.material_type = typeOf.get(c.grn_item_id) || null; });
+  });
   const byKey = new Map();
   lines.forEach((l) => { const k = keyOf(l); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(l); });
   const batches = pageKeys.map((k) => {
