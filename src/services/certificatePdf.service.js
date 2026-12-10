@@ -30,6 +30,7 @@ const IMAGE_MIME_BY_EXT = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
 };
 
 /** Inline an uploaded attachment (stored under UPLOAD_PATH) as a base64 data URI for Puppeteer rendering. */

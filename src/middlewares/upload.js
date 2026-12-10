@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const config = require('../config');
+const ApiError = require('../utils/apiError');
 const { isAllowedUpload, getExtension } = require('../utils/uploadFileTypes');
 
 // Ensure upload directory exists
@@ -63,7 +64,7 @@ const fileFilter = (req, file, cb) => {
   if (isAllowedUpload(file.mimetype, file.originalname, allowedTypes)) {
     cb(null, true);
   } else {
-    cb(new Error(`File type not allowed: ${file.mimetype || 'unknown'} (${file.originalname})`), false);
+    cb(ApiError.badRequest(`"${file.originalname}" cannot be uploaded: ${(getExtension(file.originalname) || file.mimetype || 'this file type').replace(/^\./, '').toUpperCase()} is not supported. Use JPG, PNG, WEBP, AVIF, GIF, PDF, Word or Excel.`), false);
   }
 };
 

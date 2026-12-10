@@ -63,6 +63,7 @@ const SIGNATURE_MIME_BY_EXT = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
 };
 
 /**

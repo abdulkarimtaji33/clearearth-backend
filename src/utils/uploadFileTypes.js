@@ -2,7 +2,7 @@ const path = require('path');
 
 /** Extensions allowed for inspection / general ERP uploads. */
 const ALLOWED_EXTENSIONS = new Set([
-  '.jpg', '.jpeg', '.png', '.gif', '.webp',
+  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif',
   '.pdf',
   '.doc', '.docx',
   '.xls', '.xlsx',
@@ -64,6 +64,7 @@ const IMAGE_MIMES = [
   'image/png',
   'image/gif',
   'image/webp',
+  'image/avif',
 ];
 
 const PDF_MIMES = ['application/pdf'];
@@ -74,6 +75,7 @@ const EXTENSION_MIMES = {
   '.png': ['image/png'],
   '.gif': ['image/gif'],
   '.webp': ['image/webp'],
+  '.avif': ['image/avif'],
   '.pdf': PDF_MIMES,
   '.doc': [...WORD_DOC_MIMES, ...GENERIC_OFFICE_MIMES],
   '.docx': [...WORD_DOCX_MIMES, ...GENERIC_OFFICE_MIMES],
@@ -112,7 +114,7 @@ const isAllowedUpload = (mimetype, originalname, allowedTypes = []) => {
   if (mimeMatchesExtension(mime, ext)) return true;
 
   // Image/* wildcard from some clients
-  if (mime.startsWith('image/') && ['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext)) {
+  if (mime.startsWith('image/') && ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif'].includes(ext)) {
     return true;
   }
 
