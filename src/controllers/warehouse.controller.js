@@ -26,7 +26,7 @@ const createTag = asyncHandler(async (req, res) => ApiResponse.created(res, awai
 const list = asyncHandler(async (req, res) => {
   const pagination = getPaginationParams(req.query.page, req.query.pageSize);
   const result = await service.list(req.tenant.id, { ...req.query, ...pagination, typeIds: typeIds(req) });
-  return ApiResponse.paginated(res, result.batches, { page: pagination.page, pageSize: pagination.pageSize, totalItems: result.total });
+  return ApiResponse.paginated(res, result.batches, { page: pagination.page, pageSize: pagination.pageSize, totalItems: result.total, summary: result.summary });
 });
 
 const getById = asyncHandler(async (req, res) => {

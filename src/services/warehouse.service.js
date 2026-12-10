@@ -242,7 +242,7 @@ const list = async (tenantId, filters = {}) => {
   // Three levels: the receipt (one per GRN) > its item batches > the groups an item batch was split into.
   const matched = await db.WarehouseBatch.findAll({ where, attributes: ['id', 'parent_batch_id'], raw: true });
   const rootIds = [...new Set(matched.map((m) => m.parent_batch_id || m.id))];
-  if (!rootIds.length) return { batches: [], total: 0 };
+  if (!rootIds.length) return { batches: [], total: 0, summary: { totals: [] } };
   const roots = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, id: { [Op.in]: rootIds } }, attributes: ['id', 'grn_id'], raw: true });
   // One entry per item batch (newest GRN first, a GRN's items in order).
   const keyOf = (r) => `b${r.id}`;
@@ -257,10 +257,15 @@ const list = async (tenantId, filters = {}) => {
     include: [tagInclude, { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] }, { model: db.Grn, as: 'grn', required: false, attributes: ['id', 'grn_number'] }, { model: db.Deal, as: 'deal', required: false, attributes: ['id', 'deal_number', 'title'] }],
     order: [['id', 'ASC'], [{ model: db.WarehouseBatch, as: 'children' }, 'id', 'ASC']],
   });
+  const matchedIds = new Set(matched.map((m) => m.id));
   const lines = rows.map((r) => {
     const b = decorate(r);
     b.children = (b.children || []).map(decorate);
     b.allocated_quantity = b.children.reduce((sum, c) => sum + (Number(c.quantity) || 0), 0);
+    // The batch keeps its full numbers; only the groups that match the filters are listed under it.
+    b.group_count = b.children.length;
+    b.stock_children = b.children.map((c) => ({ quantity: c.quantity, status: c.status }));
+    b.children = b.children.filter((c) => matchedIds.has(c.id));
     return b;
   });
   // Material type of every batch (and its groups), from the GRN item it came from.
@@ -294,7 +299,31 @@ const list = async (tenantId, filters = {}) => {
       lines: items,
     };
   });
-  return { batches, total: orderedKeys.length };
+  // Quantities across every matching batch (not only this page), one line per unit: received, in stock, sold, disposed, transferred.
+  const all = await db.WarehouseBatch.findAll({
+    where: { tenant_id: tenantId, id: { [Op.in]: rootIds } },
+    attributes: ['id', 'quantity', 'status', 'unit_of_measure'],
+    include: [{ model: db.WarehouseBatch, as: 'children', required: false, attributes: ['id', 'quantity', 'status'] }],
+  });
+  const byUnit = new Map();
+  all.forEach((r) => {
+    const qty = Number(r.quantity) || 0;
+    const kids = r.children || [];
+    const loose = Math.max(0, qty - kids.reduce((n, c) => n + (Number(c.quantity) || 0), 0));
+    // Only the parts that match every filter count: matching groups, plus the batch's own unassigned part when the batch itself matches.
+    const parts = kids.filter((c) => matchedIds.has(c.id)).map((c) => ({ q: Number(c.quantity) || 0, st: c.status }));
+    if (matchedIds.has(r.id) && loose > 0) parts.push({ q: loose, st: r.status });
+    const u = byUnit.get(r.unit_of_measure || '') || { unit: r.unit_of_measure || '', received: 0, sold: 0, disposed: 0, transferred: 0, inStock: 0 };
+    parts.forEach(({ q, st }) => {
+      u.received += q;
+      if (st === 'sold') u.sold += q;
+      else if (st === 'disposed') u.disposed += q;
+      else if (st === 'transferred') u.transferred += q;
+      else u.inStock += q;
+    });
+    byUnit.set(u.unit, u);
+  });
+  return { batches, total: orderedKeys.length, summary: { totals: [...byUnit.values()] } };
 };
 
 const getById = async (tenantId, id) => {
