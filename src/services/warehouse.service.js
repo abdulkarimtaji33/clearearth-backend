@@ -193,6 +193,10 @@ const batchWhere = (tenantId, f = {}) => {
 const list = async (tenantId, filters = {}) => {
   const { offset, limit, tagId, condition, blocked } = filters;
   const where = batchWhere(tenantId, filters);
+  if (filters.materialTypeId) {
+    const items = await db.GrnItem.findAll({ where: { material_type_id: Number(filters.materialTypeId) }, attributes: ['id'], raw: true });
+    where.grn_item_id = { [Op.in]: items.length ? items.map((i) => i.id) : [0] };
+  }
   const tagIds = [tagId, condition].filter(Boolean);
   let idFilter = null;
   if (tagIds.length) {
