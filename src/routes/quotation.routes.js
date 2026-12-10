@@ -6,8 +6,9 @@ const { validate } = require('../middlewares/validator');
 const { body } = require('express-validator');
 
 router.use(authenticate);
+const READ_ANY = (own) => [own, 'deals.read', 'operations.read', 'operations.update', 'accounting.read', 'invoices.generate', 'outbound.read', 'driver.app', 'orders.modify', 'reports.read'];
 
-router.get('/', quotationController.getAll);
+router.get('/', authorize(...READ_ANY('quotations.read')), quotationController.getAll);
 const correctionController = require('../controllers/quotationCorrection.controller');
 router.get('/:id/correction-requests', correctionController.list);
 router.post('/:id/correction-requests', authorize('invoices.generate', 'accounting.read'), [
@@ -17,7 +18,7 @@ router.post('/:id/correction-requests', authorize('invoices.generate', 'accounti
 router.post('/:id/correction-requests/:requestId/resolve', authorize('quotations.update'), correctionController.resolve);
 router.get('/:id/pickup-request/prefill', quotationController.getPickupRequestPrefill);
 router.get('/:id/pickup-request', quotationController.getPickupRequest);
-router.get('/:id', quotationController.getById);
+router.get('/:id', authorize(...READ_ANY('quotations.read')), quotationController.getById);
 router.post('/', quotationController.create);
 router.put('/:id', quotationController.update);
 router.post('/:id/approve', authorize('quotations.approve'), [

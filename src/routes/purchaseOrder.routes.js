@@ -6,11 +6,12 @@ const { validate } = require('../middlewares/validator');
 const { body } = require('express-validator');
 
 router.use(authenticate);
+const READ_ANY = (own) => [own, 'deals.read', 'operations.read', 'operations.update', 'accounting.read', 'invoices.generate', 'outbound.read', 'driver.app', 'orders.modify', 'reports.read'];
 
-router.get('/', purchaseOrderController.getAll);
+router.get('/', authorize(...READ_ANY('purchase_orders.read')), purchaseOrderController.getAll);
 router.get('/:id/pickup-request/prefill', purchaseOrderController.getPickupRequestPrefill);
 router.get('/:id/pickup-request', purchaseOrderController.getPickupRequest);
-router.get('/:id', purchaseOrderController.getById);
+router.get('/:id', authorize(...READ_ANY('purchase_orders.read')), purchaseOrderController.getById);
 router.post('/', purchaseOrderController.create);
 router.put('/:id', purchaseOrderController.update);
 router.post('/:id/approve', authorize('purchase_orders.approve'), [
