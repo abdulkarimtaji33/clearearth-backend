@@ -4,7 +4,7 @@
 const express = require('express');
 const router = express.Router();
 const dropdownController = require('../controllers/dropdown.controller');
-const { authenticate } = require('../middlewares/auth');
+const { authenticate, authorize } = require('../middlewares/auth');
 
 // Get all dropdowns grouped by category (public - used for form dropdowns)
 router.get('/all', dropdownController.getAllDropdowns);
@@ -20,9 +20,9 @@ router.get('/category/:category', dropdownController.getDropdownsByCategory);
 router.post('/', authenticate, dropdownController.createDropdown);
 
 // Update dropdown value
-router.put('/:id', authenticate, dropdownController.updateDropdown);
+router.put('/:id', authenticate, authorize('settings.manage'), dropdownController.updateDropdown);
 
 // Delete dropdown value
-router.delete('/:id', authenticate, dropdownController.deleteDropdown);
+router.delete('/:id', authenticate, authorize('settings.manage'), dropdownController.deleteDropdown);
 
 module.exports = router;
