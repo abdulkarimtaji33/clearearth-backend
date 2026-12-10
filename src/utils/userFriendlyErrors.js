@@ -59,7 +59,7 @@ function humanizeSequelizeValidationError(error) {
 }
 
 function humanizeGenericMessage(message, field) {
-  if (!message) return 'Something went wrong. Please try again.';
+  if (!message) return 'The request could not be completed. Please try again.';
   const m = String(message).trim();
 
   if (m.includes('Validation isEmail') || m.includes('isEmail on email')) {
@@ -71,7 +71,7 @@ function humanizeGenericMessage(message, field) {
     return null;
   }
   if (m.includes('Sequelize') || m.includes('ECONNREFUSED')) {
-    return 'Something went wrong. Please try again later.';
+    return 'The server had a problem completing this. Please try again in a moment.';
   }
   if (m.includes('must be a valid email')) {
     return field ? `${humanizeField(field)} must be a valid email address.` : 'Please enter a valid email address.';

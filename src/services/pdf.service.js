@@ -255,7 +255,7 @@ function renderTemplate(templatePath, data) {
 
 async function htmlToPdf(html) {
   if (!puppeteer) {
-    throw new Error('Puppeteer not installed. Run: npm install puppeteer');
+    throw Object.assign(new Error('Puppeteer not installed'), { statusCode: 503, expose: true, message: 'PDF generation is not available on the server right now. Please contact support.' });
   }
   const browser = await puppeteer.launch({
     headless: true,
@@ -1141,7 +1141,7 @@ async function generatePayslipPdf(payslipId, tenantId) {
       { model: db.PayrollRun, as: 'payrollRun' },
     ],
   });
-  if (!payslip) throw new Error('Payslip not found');
+  if (!payslip) throw Object.assign(new Error('Payslip not found. It may have been deleted.'), { statusCode: 404 });
 
   const tenant = await db.Tenant.findByPk(tenantId);
   const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

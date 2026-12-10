@@ -101,7 +101,7 @@ const deleteFile = async filePath => {
     }
     return false;
   } catch (error) {
-    throw new Error('Error deleting file');
+    throw new Error('The file could not be deleted from the server.');
   }
 };
 

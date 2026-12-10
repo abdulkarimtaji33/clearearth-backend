@@ -164,14 +164,14 @@ const getGeneralLedger = async (tenantId, {
     };
   }
 
-  if (!accountId) throw new Error('accountId is required for General Ledger');
+  if (!accountId) throw Object.assign(new Error('Please select an account to view the General Ledger.'), { statusCode: 400 });
 
   const accountRows = await querySelect(
     `SELECT id, code, name, type, sub_type, normal_balance FROM chart_of_accounts WHERE id = ? AND tenant_id = ?`,
     { replacements: [accountId, tenantId] }
   );
   const account = accountRows[0];
-  if (!account) throw new Error('Account not found');
+  if (!account) throw Object.assign(new Error('The selected account was not found.'), { statusCode: 404 });
 
   // Opening balance (all entries before dateFrom)
   let openingBalance = 0;

@@ -15,7 +15,7 @@ const authenticate = asyncHandler(async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw ApiError.unauthorized('No token provided');
+    throw ApiError.unauthorized('Please log in to continue.');
   }
 
   const token = authHeader.substring(7); // Remove 'Bearer ' prefix
@@ -41,11 +41,11 @@ const authenticate = asyncHandler(async (req, res, next) => {
   });
 
   if (!user) {
-    throw ApiError.unauthorized('User not found');
+    throw ApiError.unauthorized('Your account could not be found. Please log in again or contact your administrator.');
   }
 
   if (user.status !== 'active') {
-    throw ApiError.forbidden('User account is not active');
+    throw ApiError.forbidden('Your account is deactivated. Please contact your administrator.');
   }
 
   // Effective access = role permissions ± per-user overrides, plus data scopes and field rules
@@ -67,12 +67,12 @@ const authenticate = asyncHandler(async (req, res, next) => {
 const authorize = (...permissions) => {
   return asyncHandler(async (req, res, next) => {
     if (!req.user) {
-      throw ApiError.unauthorized('Authentication required');
+      throw ApiError.unauthorized('Please log in to continue.');
     }
 
     const access = req.access || req.user.access;
     if (!access || !access.hasAny(...permissions)) {
-      throw ApiError.forbidden('Insufficient permissions');
+      throw ApiError.forbidden(`You do not have permission to do this (required: ${permissions.join(' or ')}). Ask your administrator to grant it.`);
     }
 
     next();
@@ -85,11 +85,11 @@ const authorize = (...permissions) => {
 const authorizeRole = (...roles) => {
   return asyncHandler(async (req, res, next) => {
     if (!req.user) {
-      throw ApiError.unauthorized('Authentication required');
+      throw ApiError.unauthorized('Please log in to continue.');
     }
 
     if (!roles.includes(req.user.role.name)) {
-      throw ApiError.forbidden('Access denied for your role');
+      throw ApiError.forbidden(`Your role (${req.user.role?.name || 'unknown'}) is not allowed to do this. Ask your administrator for access.`);
     }
 
     next();

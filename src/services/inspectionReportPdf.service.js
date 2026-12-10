@@ -65,7 +65,7 @@ function personFullName(person) {
 
 async function htmlToPdf(html) {
   if (!puppeteer) {
-    throw new Error('Puppeteer not installed. Run: npm install puppeteer');
+    throw Object.assign(new Error('Puppeteer not installed'), { statusCode: 503, expose: true, message: 'PDF generation is not available on the server right now. Please contact support.' });
   }
   const browser = await puppeteer.launch({
     headless: true,

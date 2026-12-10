@@ -31,7 +31,7 @@ const CERTIFICATE_TYPE_PREFIX = {
  */
 async function nextCertificateNumber(db, tenantId, type, transaction) {
   const prefix = CERTIFICATE_TYPE_PREFIX[type];
-  if (!prefix) throw new Error(`Unknown certificate type: ${type}`);
+  if (!prefix) throw Object.assign(new Error(`Unknown certificate type "${type}". Please choose a valid type.`), { statusCode: 400 });
   const year = new Date().getFullYear();
   const likePattern = `CER/${prefix}/${year}/%`;
 

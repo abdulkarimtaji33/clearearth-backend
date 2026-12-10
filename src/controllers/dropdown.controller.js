@@ -37,6 +37,15 @@ const modelMap = {
 /**
  * Get dropdown values by category
  */
+const { normalizeError } = require('../middlewares/errorHandler');
+// Turn any failure into a clear message; never leak raw error text to the client.
+function sendDropdownError(res, error, action) {
+  const mapped = normalizeError(error);
+  const status = mapped ? mapped.statusCode : 500;
+  const reason = mapped ? mapped.message : 'An unexpected server error occurred.';
+  return res.status(status).json({ success: false, message: status >= 500 && !mapped ? `${action}. ${reason} Please try again; if it keeps happening, contact support.` : reason, errors: null });
+}
+
 exports.getDropdownsByCategory = async (req, res) => {
   try {
     const { category } = req.params;
@@ -65,11 +74,7 @@ exports.getDropdownsByCategory = async (req, res) => {
     });
   } catch (error) {
     console.error('Error fetching dropdowns:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch dropdown values',
-      errors: error.message,
-    });
+    return sendDropdownError(res, error, 'Failed to fetch dropdown values');
   }
 };
 
@@ -136,11 +141,7 @@ exports.getAllDropdowns = async (req, res) => {
     });
   } catch (error) {
     console.error('Error fetching all dropdowns:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch dropdown values',
-      errors: error.message,
-    });
+    return sendDropdownError(res, error, 'Failed to fetch dropdown values');
   }
 };
 
@@ -181,11 +182,7 @@ exports.createDropdown = async (req, res) => {
     });
   } catch (error) {
     console.error('Error creating dropdown:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create dropdown value',
-      errors: error.message,
-    });
+    return sendDropdownError(res, error, 'Failed to create dropdown value');
   }
 };
 
@@ -229,11 +226,7 @@ exports.updateDropdown = async (req, res) => {
     });
   } catch (error) {
     console.error('Error updating dropdown:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to update dropdown value',
-      errors: error.message,
-    });
+    return sendDropdownError(res, error, 'Failed to update dropdown value');
   }
 };
 
@@ -271,11 +264,7 @@ exports.deleteDropdown = async (req, res) => {
     });
   } catch (error) {
     console.error('Error deleting dropdown:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to delete dropdown value',
-      errors: error.message,
-    });
+    return sendDropdownError(res, error, 'Failed to delete dropdown value');
   }
 };
 
@@ -285,7 +274,7 @@ exports.getWorldCountries = async (req, res) => {
     const rows = await require('../services/geo.service').listCountries();
     res.json({ success: true, data: rows });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Failed to load countries', error: error.message });
+    return sendDropdownError(res, error, 'Failed to load countries');
   }
 };
 
@@ -295,6 +284,6 @@ exports.getWorldCities = async (req, res) => {
     const rows = await require('../services/geo.service').listCities(req.query.country);
     res.json({ success: true, data: rows });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Failed to load cities', error: error.message });
+    return sendDropdownError(res, error, 'Failed to load cities');
   }
 };

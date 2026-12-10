@@ -113,14 +113,14 @@ async function createJournalEntry(tenantId, userId, data, transaction = null) {
     receivedFrom = null,
   } = data;
 
-  if (!entryDate) throw new Error('entryDate is required for journal entry');
-  if (!description) throw new Error('description is required for journal entry');
-  if (!Array.isArray(lines) || lines.length < 2) throw new Error('At least 2 lines required for a journal entry');
+  if (!entryDate) throw ApiError.badRequest('Please enter the journal entry date.');
+  if (!description) throw ApiError.badRequest('Please enter a description for the journal entry.');
+  if (!Array.isArray(lines) || lines.length < 2) throw ApiError.badRequest('A journal entry needs at least two lines (one debit and one credit).');
 
   const totalDebit = lines.reduce((s, l) => s + (parseFloat(l.debit) || 0), 0);
   const totalCredit = lines.reduce((s, l) => s + (parseFloat(l.credit) || 0), 0);
   if (Math.abs(totalDebit - totalCredit) > 0.01) {
-    throw new Error(`Journal entry not balanced: debits ${totalDebit.toFixed(2)} ≠ credits ${totalCredit.toFixed(2)}`);
+    throw ApiError.badRequest(`The journal entry is not balanced: total debits ${totalDebit.toFixed(2)} must equal total credits ${totalCredit.toFixed(2)}.`);
   }
 
   const ownTx = !transaction;

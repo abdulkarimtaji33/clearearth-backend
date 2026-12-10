@@ -95,7 +95,7 @@ function renderTemplate(templatePath, data) {
 
 async function htmlToPdf(html) {
   if (!puppeteer) {
-    throw new Error('Puppeteer not installed. Run: npm install puppeteer');
+    throw Object.assign(new Error('Puppeteer not installed'), { statusCode: 503, expose: true, message: 'PDF generation is not available on the server right now. Please contact support.' });
   }
   const browser = await puppeteer.launch({
     headless: true,
@@ -137,7 +137,7 @@ async function loadCertificateWithContext(tenantId, certificateId) {
       { model: db.CertificateItem, as: 'items', separate: true, order: [['sl_no', 'ASC'], ['id', 'ASC']] },
     ],
   });
-  if (!certificate) throw new Error('Certificate not found');
+  if (!certificate) throw Object.assign(new Error('Certificate not found. It may have been deleted.'), { statusCode: 404 });
   const tenant = await db.Tenant.findByPk(tenantId);
   return { certificate, request: certificate.request, tenant };
 }
@@ -357,7 +357,7 @@ const GENERATORS = {
 async function generateCertificatePdf(tenantId, certificateId) {
   const { certificate, request, tenant } = await loadCertificateWithContext(tenantId, certificateId);
   const generator = GENERATORS[certificate.type];
-  if (!generator) throw new Error(`No PDF generator for certificate type: ${certificate.type}`);
+  if (!generator) throw Object.assign(new Error(`PDF is not available for certificate type "${certificate.type}".`), { statusCode: 400 });
   return generator(certificate, request, tenant);
 }
 
