@@ -4259,6 +4259,60 @@ async function runMigration() {
       }
     }
 
+    console.log('Creating asset tables...');
+    await db.sequelize.query(`
+      CREATE TABLE IF NOT EXISTS assets (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL,
+        asset_code VARCHAR(40) NOT NULL,
+        warehouse_batch_id INT NOT NULL,
+        grn_id INT NULL,
+        grn_item_id INT NULL,
+        material_type_id INT NULL,
+        item_name VARCHAR(255) NOT NULL,
+        make VARCHAR(255) NULL,
+        model VARCHAR(255) NULL,
+        serial_number VARCHAR(120) NULL,
+        condition_grade VARCHAR(2) NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'in_stock',
+        location VARCHAR(120) NULL,
+        specs LONGTEXT NULL,
+        notes TEXT NULL,
+        created_by INT NULL,
+        updated_by INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_asset_code (tenant_id, asset_code),
+        INDEX idx_asset_status (tenant_id, status),
+        INDEX idx_asset_batch (warehouse_batch_id),
+        INDEX idx_asset_serial (tenant_id, serial_number)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await db.sequelize.query(`
+      CREATE TABLE IF NOT EXISTS asset_photos (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL,
+        asset_id INT NOT NULL,
+        image_url VARCHAR(500) NOT NULL,
+        original_name VARCHAR(255) NULL,
+        created_by INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_asset_photo (asset_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await db.sequelize.query(`
+      CREATE TABLE IF NOT EXISTS asset_events (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL,
+        asset_id INT NOT NULL,
+        action VARCHAR(30) NOT NULL,
+        notes TEXT NULL,
+        user_id INT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_asset_event (asset_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
     console.log('Setting up dynamic access control (catalog, scopes, field rules, overrides)...');
     await require('./src/database/accessControl.setup').ensureAccessControl(db.sequelize, console.log);
     try { await db.sequelize.query('ALTER TABLE role_data_scopes MODIFY scope VARCHAR(255) NOT NULL'); } catch (e) { console.warn('  role_data_scopes.scope:', e.message); }
@@ -4302,6 +4356,20 @@ async function runMigration() {
       }
       console.log(`  ${created} IT Technician role(s) created`);
     } catch (e) { console.warn('  IT Technician role:', e.message); }
+
+    // Existing IT Technician roles get the Assets module. Once only, so later edits in the Roles screen are kept.
+    {
+      const [[done]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM one_time_flags WHERE name = 'it_technician_assets'");
+      if (!Number(done.n)) {
+        await db.sequelize.query(
+          `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+           SELECT r.id, p.id FROM roles r JOIN permissions p
+            WHERE r.name = 'it_technician' AND p.name IN ('assets.read', 'assets.create', 'assets.update')`
+        );
+        await db.sequelize.query("INSERT IGNORE INTO one_time_flags (name) VALUES ('it_technician_assets')");
+        console.log('  Granted the Assets module to the IT Technician role');
+      }
+    }
 
     console.log('✅ Migration completed successfully!');
     process.exit(0);

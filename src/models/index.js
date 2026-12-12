@@ -18,6 +18,9 @@ const UserPermissionOverride = require('./UserPermissionOverride')(sequelize, Da
 const RoleDataScope = require('./RoleDataScope')(sequelize, DataTypes);
 const RoleFieldRule = require('./RoleFieldRule')(sequelize, DataTypes);
 const AccessAuditLog = require('./AccessAuditLog')(sequelize, DataTypes);
+const Asset = require('./Asset')(sequelize, DataTypes);
+const AssetPhoto = require('./AssetPhoto')(sequelize, DataTypes);
+const AssetEvent = require('./AssetEvent')(sequelize, DataTypes);
 
 // Contacts, Companies & Suppliers
 const Contact = require('./Contact')(sequelize, DataTypes);
@@ -175,6 +178,9 @@ const db = {
   RoleDataScope,
   RoleFieldRule,
   AccessAuditLog,
+  Asset,
+  AssetPhoto,
+  AssetEvent,
   Contact,
   CompanyContact,
   Company,
