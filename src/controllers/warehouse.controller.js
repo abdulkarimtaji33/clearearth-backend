@@ -1,4 +1,5 @@
 const QRCode = require('qrcode');
+const { appLink } = require('../utils/qrLink');
 const service = require('../services/warehouse.service');
 const ApiResponse = require('../utils/apiResponse');
 const { asyncHandler } = require('../middlewares/errorHandler');
@@ -47,11 +48,11 @@ const removeTag = guard(async (req, res) => ApiResponse.success(res, await servi
 const action = guard(async (req, res) => ApiResponse.success(res, await service.performAction(req.tenant.id, req.params.id, req.user, req.body, isManager(req)), 'Recorded'));
 const split = guard(async (req, res) => ApiResponse.success(res, await service.split(req.tenant.id, req.params.id, req.user, req.body.groups), 'Batch split'));
 
-/** QR code image for the label; it encodes the batch code, which the scan screen understands. */
+/** QR code image for the label; it encodes the address of the batch page, so a phone camera opens it. */
 const qr = asyncHandler(async (req, res) => {
   await service.assertBatchAccess(req.tenant.id, req.params.id, typeIds(req));
   const batch = await service.getById(req.tenant.id, req.params.id);
-  const png = await QRCode.toBuffer(batch.batch_code, { width: 320, margin: 1 });
+  const png = await QRCode.toBuffer(appLink(req, `/erp/warehouse/batch/${batch.id}`), { width: 320, margin: 1 });
   res.set('Content-Type', 'image/png');
   res.set('Cache-Control', 'private, max-age=3600');
   return res.send(png);

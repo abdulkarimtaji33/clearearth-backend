@@ -1,4 +1,5 @@
 const QRCode = require('qrcode');
+const { appLink } = require('../utils/qrLink');
 const service = require('../services/asset.service');
 const ApiResponse = require('../utils/apiResponse');
 const { asyncHandler } = require('../middlewares/errorHandler');
@@ -23,10 +24,10 @@ const setStatus = asyncHandler(async (req, res) => ApiResponse.success(res, awai
 const addPhotos = asyncHandler(async (req, res) => ApiResponse.success(res, await service.addPhotos(req.tenant.id, req.params.id, req.files || [], req.user, typeIds(req)), 'Photos added'));
 const removePhoto = asyncHandler(async (req, res) => ApiResponse.success(res, await service.removePhoto(req.tenant.id, req.params.id, req.params.photoId, req.user, typeIds(req)), 'Photo removed'));
 
-/** QR label image; it encodes the asset code. */
+/** QR label image; it encodes the address of the asset page, so a phone camera opens it. */
 const qr = asyncHandler(async (req, res) => {
   const asset = await service.getById(req.tenant.id, req.params.id, typeIds(req));
-  const png = await QRCode.toBuffer(asset.asset_code, { width: 320, margin: 1 });
+  const png = await QRCode.toBuffer(appLink(req, `/erp/assets/${asset.id}`), { width: 320, margin: 1 });
   res.type('png').send(png);
 });
 
