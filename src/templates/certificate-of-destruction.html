@@ -3,115 +3,116 @@
 <head>
 <meta charset="utf-8">
 <style>
+{{fontCss}}
+@page { size: 595.5pt 842.25pt; margin: 0; }
 * { box-sizing: border-box; }
-body { font-family: Arial, Helvetica, sans-serif; margin: 0; color: #1a2e22; }
-.page { position: relative; min-height: 700px; padding: 24px 30px 24px 40px; overflow: hidden; }
-.side-bar {
-  position: absolute; top: 0; right: 0; width: 60px; height: 100%;
-  background: linear-gradient(180deg, #1e8449 0%, #145a32 100%);
-}
-.side-bar::before { content: ''; position: absolute; left: -6px; top: 0; width: 6px; height: 100%; background: #c9a227; }
-.content { position: relative; z-index: 1; padding-right: 70px; }
-.top-row { display: flex; justify-content: space-between; align-items: flex-start; }
-.logo { width: 110px; }
-.cert-no-badge {
-  font-size: 10px; font-weight: 700; color: #145a32; border: 1px solid #145a32;
-  border-radius: 4px; padding: 4px 10px; display: inline-block;
-}
-.title { text-align: center; font-size: 32px; font-weight: 900; color: #145a32; letter-spacing: 2px; margin: 22px 0 4px 0; }
-.subtitle { text-align: center; font-style: italic; font-size: 13px; color: #3a4a3d; margin-bottom: 20px; }
-.body-text { font-size: 12.5px; line-height: 1.8; color: #2b3a2f; text-align: center; }
-.company-name { text-align: center; font-size: 22px; font-weight: 800; color: #145a32; margin: 12px 0 2px 0; }
-.company-address { text-align: center; font-size: 12px; color: #555; margin-bottom: 10px; }
-.cares-text { text-align: center; font-weight: 700; color: #a98418; font-size: 12.5px; margin: 10px 0 22px 0; }
-.section-title {
-  font-size: 13px; font-weight: 800; color: #145a32; text-decoration: underline;
-  margin: 18px 0 8px 0;
-}
-.two-col { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
-.items-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px; }
-.items-table th { background: #145a32; color: #fff; padding: 6px 8px; text-align: left; }
-.items-table td { padding: 6px 8px; border: 1px solid #e0e0e0; }
-.ack-text { font-weight: 700; font-size: 11.5px; line-height: 1.7; margin: 20px 0; color: #1a2e22; }
-.bottom-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 24px; }
-.co-block { font-size: 10px; color: #333; line-height: 1.6; }
-.co-block .license { font-weight: 700; }
-.co-block .co-name { font-weight: 900; color: #145a32; font-size: 12px; }
-.sign-block { text-align: center; font-size: 10.5px; color: #333; }
-.sign-line { margin: 2px 0; }
-.iso-badges { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
-.iso-badge {
-  width: 44px; height: 44px; border-radius: 50%; background: #145a32; color: #fff;
-  font-size: 6.5px; font-weight: 800; display: flex; align-items: center; justify-content: center;
-  text-align: center; border: 2px solid #c9a227; line-height: 1.1;
-}
+html, body { margin: 0; padding: 0; }
+.page { position: relative; width: 595.5pt; height: 842.25pt; overflow: hidden; background: #fff; page-break-after: always; }
+.page:last-child { page-break-after: auto; }
+.art { position: absolute; left: 0; top: 0; width: 595.5pt; height: 842.25pt; }
+.t { position: absolute; white-space: nowrap; margin: 0; }
+.ls { font-family: 'League Spartan', Arial, sans-serif; font-weight: 700; }
+.lato { font-family: 'Lato', Arial, sans-serif; }
+.am { font-family: 'Amaranth', 'Lato', Arial, sans-serif; }
+.ab { font-family: 'Abril Fatface', Georgia, serif; }
+.green { color: #0a5c3d; }
+.tan { color: #9b8059; }
+.row { position: absolute; left: 0; width: 520pt; white-space: nowrap; }
+.row span { position: absolute; font-family: 'Lato', Arial, sans-serif; font-size: 11pt; color: #000; }
+.row .n { left: 55.6pt; font-weight: 700; }
+.row .d { left: 119.7pt; font-weight: 700; }
+.row .q { left: 391.9pt; font-weight: 700; }
+.annex-bar { position: absolute; right: 0; top: 0; width: 48pt; height: 842.25pt; background: linear-gradient(90deg, #07402b 0 50%, transparent 50%), linear-gradient(180deg, #d6b774, #5e4524); }
+.annex-title { position: absolute; left: 40pt; top: 60pt; font: 700 20pt 'League Spartan', Arial, sans-serif; color: #0a5c3d; letter-spacing: .06em; }
+.annex-table { position: absolute; left: 40pt; top: 120pt; width: 480pt; border-collapse: collapse; font: 700 10.5pt 'Lato', Arial, sans-serif; }
+.annex-table th { font: 400 12pt 'Amaranth', Arial, sans-serif; letter-spacing: .08em; text-align: left; color: #0a5c3d; border-top: 1.6pt solid #0a5c3d; border-bottom: 1.6pt solid #0a5c3d; padding: 5pt 4pt; }
+.annex-table td { padding: 4pt 4pt; }
 </style>
 </head>
 <body>
 <div class="page">
-  <div class="side-bar"></div>
-  <div class="content">
-    <div class="top-row">
-      <img class="logo" src="{{logoDataUri}}" alt="Clear Earth" />
-      <div class="cert-no-badge">Cert No: {{certNo}}</div>
-    </div>
+  <img class="art" src="https://assets.local/cert-art/cod.jpg" alt="">
 
-    <div class="title">CERTIFICATE OF DESTRUCTION</div>
-    <div class="subtitle">Certifies Your Contribution To Environmental Protection</div>
-
-    <div class="body-text">THIS IS TO CERTIFY THAT</div>
-    <div class="company-name">{{companyName}}</div>
-    <div class="company-address">{{companyAddress}}</div>
-    <div class="cares-text">Is a business that cares about the environmental impact of it's activities.</div>
-
-    <div class="section-title">Details of Materials Recycled</div>
-    <div class="two-col">
-      <div>Material: {{material}}</div>
-      <div>Units: {{units}}</div>
-    </div>
-    <div class="two-col">
-      <div>Total Materials: <strong>{{totalTons}} {{uomLabel}}</strong></div>
-      <div></div>
-    </div>
-    <div class="two-col">
-      <div>Collection Date: {{collectionDate}}</div>
-      <div>Certification Date: {{certificationDate}}</div>
-    </div>
-
-    <div class="section-title">Detail Report of Material Recycled</div>
-    <table class="items-table">
-      <thead><tr><th style="width:12%">Sl No.</th><th>Description</th><th style="width:20%">Qty</th></tr></thead>
-      <tbody>{{itemRowsHtml}}</tbody>
-    </table>
-
-    <div class="ack-text">
-      We hereby acknowledge that the declared material received was destructed as per applicable laws
-      and regulations in accordance with UAE Federal Laws and Technical Guidelines. Our company has taken
-      all precautions to ensure that the material received has been fully destructed and unusable from
-      its original form.
-    </div>
-
-    <div class="bottom-row">
-      <div class="co-block">
-        <img src="{{logoDataUri}}" style="width:60px;display:block;margin-bottom:4px;" />
-        <div class="license">License No: 1150878</div>
-        <div class="co-name">CLEAR EARTH RECYCLING LLC</div>
-        <div>#03B, PHASE 1, BLOCK B, DUBAI INDUSTRIAL CITY, DUBAI, UAE</div>
-        <div>PHONE: +971-42-4141-71 | EMAIL: INFO@CLEAREARTH.AE</div>
-      </div>
-      <div class="sign-block">
-        <div class="sign-line">SIGNATURE OF</div>
-        <div class="sign-line"><strong>CLEAR EARTH</strong></div>
-        <div class="sign-line">Managing Director — {{certificationDate}}</div>
-        <div class="iso-badges">
-          <div class="iso-badge">ISO<br/>21964</div>
-          <div class="iso-badge">ISO<br/>9001</div>
-          <div class="iso-badge">ISO<br/>45001</div>
-          <div class="iso-badge">ISO<br/>14001</div>
-        </div>
-      </div>
-    </div>
+  <div class="t lato" style="left:384.3pt; width:136pt; top:15.2pt; height:12pt; line-height:12pt; font-size:9.5pt; font-weight:700; color:#fff; text-align:center;">
+    <span data-fit="max" data-w="134" data-min="6">Cert No: {{certNo}}</span>
   </div>
+
+  <div class="t ls green" style="right:71.2pt; top:61.8pt; height:22pt; line-height:22pt; font-size:21pt; font-weight:800; letter-spacing:.1em;">
+    <span data-fit="exact" data-w="320.8">CERTIFICATE OF DESTRUCTION</span>
+  </div>
+  <div class="t lato" style="right:71.2pt; top:88.6pt; height:15.8pt; line-height:15.8pt; font-size:12.5pt; font-weight:700; font-style:italic; color:#222;">
+    <span data-fit="exact" data-w="309.7">Certifies Your Contribution To Environmental Protection</span>
+  </div>
+
+  <div class="t ls green" style="left:14.5pt; top:137.3pt; height:27.7pt; line-height:27.7pt; font-size:27pt; font-weight:800; letter-spacing:.02em;">
+    <span data-fit="exact" data-w="295.1">THIS IS TO CERTIFY THAT</span>
+  </div>
+  <div class="t ab tan" style="left:13.6pt; top:172.4pt; height:25pt; line-height:25pt; font-size:24pt; letter-spacing:.02em;">
+    <span data-fit="max" data-w="500" data-min="12">{{companyName}}</span>
+  </div>
+  <div class="t lato" style="left:15.7pt; top:198.7pt; height:14.5pt; line-height:14.5pt; font-size:11pt; font-weight:700; color:#000;">
+    <span data-fit="max" data-w="500" data-min="6">{{companyAddress}}</span>
+  </div>
+  <div class="t lato tan" style="left:15.7pt; top:225.2pt; height:14.6pt; line-height:14.6pt; font-size:11pt; font-weight:700;">
+    <span data-fit="exact" data-w="384.5">Is a business that cares about the environmental impact of it's activities.</span>
+  </div>
+
+  <div class="t am" style="left:16.5pt; top:265.6pt; height:17pt; line-height:17pt; font-size:13pt; letter-spacing:.1em; color:#111;">
+    <span data-fit="exact" data-w="208.2">Details of Materials Recycled</span>
+  </div>
+
+  <div class="t lato" style="left:16.5pt; top:296.6pt; height:14.4pt; line-height:14.4pt; font-size:11pt; font-weight:700;">
+    <span data-fit="exact" data-w="49.4">Material:</span>
+  </div>
+  <div class="t lato" style="left:16.5pt; top:312.3pt; height:14.4pt; line-height:14.4pt; font-size:11pt;">
+    <span data-fit="max" data-w="250" data-min="6">{{material}}</span>
+  </div>
+  <div class="t lato" style="left:278.7pt; top:296.6pt; height:14.4pt; line-height:14.4pt; font-size:11pt; font-weight:700;">
+    <span data-fit="exact" data-w="31.9">Units:</span>
+  </div>
+  <div class="t lato" style="left:278.7pt; top:312.3pt; height:14.4pt; line-height:14.4pt; font-size:11pt;">
+    <span data-fit="max" data-w="235" data-min="6">Total Materials: <b>{{totalTons}} {{uomLabel}}</b></span>
+  </div>
+
+  <div class="t lato" style="left:16.5pt; top:343.3pt; height:14.4pt; line-height:14.4pt; font-size:11pt; font-weight:700;">
+    <span data-fit="exact" data-w="86.9">Collection Date:</span>
+  </div>
+  <div class="t lato" style="left:16.5pt; top:359pt; height:14.4pt; line-height:14.4pt; font-size:11pt;">
+    <span data-fit="max" data-w="250" data-min="6">{{collectionDate}}</span>
+  </div>
+  <div class="t lato" style="left:279.1pt; top:343.3pt; height:14.4pt; line-height:14.4pt; font-size:11pt; font-weight:700;">
+    <span data-fit="exact" data-w="100.1">Certification Date:</span>
+  </div>
+  <div class="t lato" style="left:279.1pt; top:359pt; height:14.4pt; line-height:14.4pt; font-size:11pt;">
+    <span>{{certificationDate}}</span>
+  </div>
+
+  <div class="t am" style="left:17.1pt; top:405.3pt; height:17pt; line-height:17pt; font-size:13pt; letter-spacing:.1em; color:#111;">
+    <span data-fit="exact" data-w="246.2">Detail Report of Material Recycled</span>
+  </div>
+  <div class="t am" style="left:42.6pt; top:433pt; height:17pt; line-height:17pt; font-size:13pt; letter-spacing:.14em; color:#111;"><span data-fit="exact" data-w="41.2">Sl No.</span></div>
+  <div class="t am" style="left:118.9pt; top:433pt; height:17pt; line-height:17pt; font-size:13pt; letter-spacing:.14em; color:#111;"><span data-fit="exact" data-w="79.6">Description</span></div>
+  <div class="t am" style="left:397.7pt; top:433pt; height:17pt; line-height:17pt; font-size:13pt; letter-spacing:.14em; color:#111;"><span data-fit="exact" data-w="24.5">Qty</span></div>
+
+  {{itemRowsHtml}}
+
+  <div class="t lato" style="left:13.6pt; top:565.5pt; width:498.5pt; font-size:10.4pt; font-weight:700; letter-spacing:.03em; line-height:14.25pt; text-align:justify; white-space:normal; color:#000;">
+    We hereby acknowledge that the declared material received was destructed asper applicable laws and regulations in accordance with UAE Federal Laws and Technical Guidelines. Our company has taken all precautions to ensure that the material received has been fully destructed and unusable from its original form.
+  </div>
+
+  <div class="t lato" style="left:393.9pt; top:661.6pt; height:14.5pt; line-height:14.5pt; font-size:12pt; font-weight:700; letter-spacing:.02em;"><span data-fit="exact" data-w="86.4">SIGNATURE OF</span></div>
+  <div class="t lato" style="left:397.2pt; top:708pt; height:14.6pt; line-height:14.6pt; font-size:12.5pt; font-weight:700;"><span data-fit="exact" data-w="79.9">CLEAR EARTH</span></div>
+  <div class="t lato" style="left:398pt; top:722.1pt; height:12pt; line-height:12pt; font-size:10pt; font-weight:700; font-style:italic;"><span data-fit="exact" data-w="78.3">Managing Director</span></div>
+  <div class="t lato" style="left:406pt; top:733.4pt; height:12pt; line-height:12pt; font-size:10pt; font-weight:700; font-style:italic;"><span data-fit="exact" data-w="62.3">{{certificationDate}}</span></div>
+
+  <div class="t ls green" style="left:17.1pt; top:749.8pt; height:13.2pt; line-height:13.2pt; font-size:10.5pt; letter-spacing:.09em;"><span data-fit="exact" data-w="186.8">CLEAR EARTH RECYCLING L.L.C</span></div>
+  <div class="t ls green" style="left:17.1pt; top:765.6pt; height:13.1pt; line-height:13.1pt; font-size:10.5pt; letter-spacing:.09em;"><span data-fit="exact" data-w="120.7">License No: 1150878</span></div>
+  <div class="t ls green" style="left:17.1pt; top:781.3pt; height:13.2pt; line-height:13.2pt; font-size:10.5pt; letter-spacing:.09em;"><span data-fit="exact" data-w="101.4">#03B, P1, Block B</span></div>
+  <div class="t ls green" style="left:17.1pt; top:797.1pt; height:13.1pt; line-height:13.1pt; font-size:10.5pt; letter-spacing:.09em;"><span data-fit="exact" data-w="193.8">Dubai Industrial City, Dubai, UAE</span></div>
+  <div class="t ls green" style="left:17.1pt; top:812.8pt; height:13.2pt; line-height:13.2pt; font-size:10.5pt; letter-spacing:.09em;"><span data-fit="exact" data-w="288.1">Tel: +971-42-4141-71 | Email: info@clearearth.ae</span></div>
+  <div class="t ls" style="left:354pt; top:809.7pt; height:16.5pt; line-height:16.5pt; font-size:14pt; letter-spacing:.1em; color:#0a6b4a;"><span data-fit="exact" data-w="155.9">www.clearearth.ae</span></div>
 </div>
+{{annexHtml}}
+{{fitScript}}
 </body>
 </html>

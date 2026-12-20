@@ -75,14 +75,76 @@ function formatMonthYear(d) {
   return `${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
 }
 
+function capitalize(v) {
+  const t = String(v || '').trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+
 function formatNum(n) {
   const num = parseFloat(n);
   if (Number.isNaN(num)) return '0';
   return num.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
+/**
+ * Fonts and artwork of the certificates live under src/templates (cert-fonts, cert-art). The pages ask for them at
+ * https://assets.local/..., and htmlToPdf answers those requests straight from disk, so nothing is base64-inlined.
+ */
+const TEMPLATE_DIR = path.join(__dirname, '../templates');
+const ASSET_BASE = 'https://assets.local/';
+const ASSET_MIME = { '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg' };
+
+const FONT_FACES = [
+  ['Abril Fatface', 'AbrilFatface-Regular.ttf', '400', 'normal'],
+  ['Assistant', 'Assistant-VF.ttf', '200 800', 'normal'],
+  ['Antonio', 'Antonio-VF.ttf', '100 700', 'normal'],
+  ['Roboto', 'Roboto-VF.ttf', '100 900', 'normal'],
+  ['Alegreya Sans SC', 'AlegreyaSansSC-Regular.ttf', '400', 'normal'],
+  ['Alegreya Sans SC', 'AlegreyaSansSC-Medium.ttf', '500', 'normal'],
+  ['Lato', 'Lato-Regular.ttf', '400', 'normal'],
+  ['Lato', 'Lato-Bold.ttf', '700', 'normal'],
+  ['Lato', 'Lato-BoldItalic.ttf', '700', 'italic'],
+  ['League Spartan', 'LeagueSpartan-VF.ttf', '100 900', 'normal'],
+  ['Amaranth', 'Amaranth-Regular.ttf', '400', 'normal'],
+  ['Anton', 'Anton-Regular.ttf', '400', 'normal'],
+  ['Carlito', 'Carlito-Regular.ttf', '400', 'normal'],
+  ['Carlito', 'Carlito-Bold.ttf', '700', 'normal'],
+];
+const FONT_CSS = FONT_FACES.map(([family, file, weight, style]) => `@font-face { font-family: '${family}'; src: url('${ASSET_BASE}cert-fonts/${file}') format('truetype'); font-weight: ${weight}; font-style: ${style}; }`).join('\n');
+
+/**
+ * Text that carries data-fit is resized to its box: "exact" scales it to data-w points (used for fixed wording so it
+ * lines up with the artwork), "max" only shrinks it when it is wider than data-w (company names, addresses, quantities).
+ */
+const FIT_SCRIPT = `<script>
+(function () {
+  function run() {
+    var PX = 96 / 72;
+    document.querySelectorAll('[data-fit]').forEach(function (el) {
+      var target = parseFloat(el.getAttribute('data-w')) * PX;
+      var min = parseFloat(el.getAttribute('data-min') || '6') * PX;
+      var holder = el.parentElement;
+      var size = parseFloat(getComputedStyle(holder).fontSize);
+      var width = el.getBoundingClientRect().width;
+      if (!width || !target) return;
+      var mode = el.getAttribute('data-fit');
+      if (mode === 'max' && width <= target) return;
+      var next = Math.max(size * target / width, min);
+      holder.style.fontSize = next + 'px';
+      // Still too wide at the smallest size: wrap instead of cutting the text off.
+      if (el.hasAttribute('data-wrap') && el.getBoundingClientRect().width > target * 1.02) {
+        el.style.whiteSpace = 'normal'; el.style.display = 'inline-block'; el.style.width = target + 'px'; el.style.lineHeight = '8.8pt';
+      }
+    });
+    document.body.setAttribute('data-ready', '1');
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(run); else run();
+})();
+</script>`;
+
 function renderTemplate(templatePath, data) {
   let html = fs.readFileSync(templatePath, 'utf8');
+  data = { fontCss: FONT_CSS, fitScript: FIT_SCRIPT, ...data };
   const keys = Object.keys(data).sort((a, b) => b.length - a.length);
   for (const key of keys) {
     const placeholder = `{{${key}}}`;
@@ -93,7 +155,7 @@ function renderTemplate(templatePath, data) {
   return html;
 }
 
-async function htmlToPdf(html) {
+async function htmlToPdfOnce(html) {
   if (!puppeteer) {
     throw Object.assign(new Error('Puppeteer not installed'), { statusCode: 503, expose: true, message: 'PDF generation is not available on the server right now. Please contact support.' });
   }
@@ -103,15 +165,49 @@ async function htmlToPdf(html) {
   });
   try {
     const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: 'domcontentloaded' });
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const url = req.url();
+      if (!url.startsWith(ASSET_BASE)) return req.continue();
+      try {
+        const abs = path.resolve(TEMPLATE_DIR, decodeURIComponent(url.slice(ASSET_BASE.length)));
+        if (!abs.startsWith(TEMPLATE_DIR) || !fs.existsSync(abs)) return req.abort();
+        return req.respond({
+          status: 200,
+          contentType: ASSET_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: fs.readFileSync(abs),
+        });
+      } catch (e) {
+        return req.abort();
+      }
+    });
+    await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
+    // Wait for the fonts and every image directly (network-idle waiting can hang on a busy server).
+    await page.evaluate(async () => {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      await Promise.all([...document.images].map((img) => (img.complete ? null : new Promise((resolve) => { img.onload = resolve; img.onerror = resolve; }))));
+    });
+    if (html.includes('data-fit=')) await page.waitForSelector('body[data-ready="1"]', { timeout: 20000 }).catch(() => {});
     const pdfBuffer = await page.pdf({
       format: 'A4',
+      preferCSSPageSize: true,
       printBackground: true,
-      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+      margin: { top: 0, right: 0, bottom: 0, left: 0 },
     });
     return Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
   } finally {
     await browser.close();
+  }
+}
+
+/** A headless-browser start can fail now and then under load; one more try almost always works. */
+async function htmlToPdf(html) {
+  try {
+    return await htmlToPdfOnce(html);
+  } catch (e) {
+    if (e && e.statusCode) throw e;
+    return htmlToPdfOnce(html);
   }
 }
 
@@ -167,13 +263,47 @@ function buildItemRowsHtml(items, { qtyUnit = null, itemized = false } = {}) {
     .join('');
 }
 
+
+/**
+ * Item rows for the destruction certificates. The rows sit at fixed positions on the artwork, so only so many fit:
+ * they are tightened first, and when there are still too many the first rows stay on the certificate and every
+ * item is listed on a second page (annexure).
+ */
+function buildCertRows(items, { startTop, lastTop, qtyUnit }) {
+  const list = items && items.length ? items : [];
+  const nominal = 15.7;
+  const capNominal = Math.floor((lastTop - startTop) / nominal) + 1;
+  const tight = 11.6;
+  const capTight = Math.floor((lastTop - startTop) / tight) + 1;
+  let pitch = nominal; let fontPt = 11; let shown = list;
+  let annexHtml = '';
+  if (list.length > capNominal && list.length <= capTight) { pitch = Math.min(nominal, (lastTop - startTop) / (list.length - 1 || 1)); fontPt = 9.5; }
+  else if (list.length > capTight) { pitch = tight; fontPt = 9.5; shown = list.slice(0, capTight - 1); }
+  const qtyText = (it) => `${formatNum(it.qty)} ${qtyUnit}`;
+  let rowsHtml = shown.map((it, i) => {
+    const top = (startTop + i * pitch).toFixed(1);
+    return `<div class="row" style="top:${top}pt; font-size:${fontPt}pt"><span class="n" style="font-size:${fontPt}pt">${it.sl_no || i + 1}.</span><span class="d" style="font-size:${fontPt}pt"><i data-fit="max" data-w="262" data-min="6" style="font-style:normal">${escapeHtml(it.description)}</i></span><span class="q" style="font-size:${fontPt}pt"><i data-fit="max" data-w="110" data-min="6" style="font-style:normal">${escapeHtml(qtyText(it))}</i></span></div>`;
+  }).join('');
+  if (list.length > capTight) {
+    const top = (startTop + shown.length * pitch).toFixed(1);
+    rowsHtml += `<div class="row" style="top:${top}pt"><span class="d" style="font-size:9.5pt; font-style:italic;">Continued on the next page: all ${list.length} items are listed there</span></div>`;
+    const body = list.map((it, i) => `<tr><td style="width:44pt">${it.sl_no || i + 1}.</td><td>${escapeHtml(it.description)}</td><td style="width:110pt">${escapeHtml(qtyText(it))}</td></tr>`).join('');
+    annexHtml = `<div class="page"><div class="annex-bar"></div><div class="annex-title">DETAILED REPORT OF MATERIAL RECYCLED</div><table class="annex-table"><thead><tr><th>Sl No.</th><th>Description</th><th>Qty</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+  return { rowsHtml, annexHtml };
+}
+
 async function generateGreenCertificate(certificate, request, tenant) {
+  // Short waste types sit on the first line like in the layout; long ones move to the second line, in front of "COLLECTED FROM".
+  const waste = escapeHtml(String(request.material_waste_details || '').toUpperCase());
+  const wasteSpan = waste ? `<span style="color:#095d40">${waste}</span>` : '';
+  const short = waste.length <= 22;
   const html = renderTemplate(path.join(__dirname, '../templates/green-certificate.html'), {
-    logoDataUri: getLogoDataUri(),
     certNo: certificate.certificate_number,
     tonsValue: formatNum(request.total_weight_quantity),
     uomLabel: escapeHtml(String(request.uom || 'tons').toUpperCase()),
-    wasteType: escapeHtml(request.material_waste_details),
+    wasteInline: short && wasteSpan ? ` ${wasteSpan}` : '',
+    wasteBreak: !short && wasteSpan ? `${wasteSpan} ` : '',
     companyName: escapeHtml(request.company_name),
     companyAddress: escapeHtml(buildCompanyAddress(request)),
     monthYear: formatMonthYear(request.collection_date),
@@ -184,21 +314,22 @@ async function generateGreenCertificate(certificate, request, tenant) {
 }
 
 async function generateCertificateOfDestruction(certificate, request, tenant) {
+  const unit = capitalize(request.uom || 'Tons');
   const items = certificate.items?.length
     ? certificate.items
-    : [{ sl_no: 1, description: request.material_waste_details, qty: request.total_weight_quantity, unit: request.uom || 'tons' }];
+    : [{ sl_no: 1, description: request.material_waste_details, qty: request.total_weight_quantity }];
+  const { rowsHtml, annexHtml } = buildCertRows(items, { startTop: 470.4, lastTop: 548, qtyUnit: unit });
   const html = renderTemplate(path.join(__dirname, '../templates/certificate-of-destruction.html'), {
-    logoDataUri: getLogoDataUri(),
     certNo: certificate.certificate_number,
     companyName: escapeHtml(request.company_name),
     companyAddress: escapeHtml(buildCompanyAddress(request)),
-    material: escapeHtml(request.material_waste_details),
-    units: '',
+    material: escapeHtml(request.material_waste_details || 'Material Destruction'),
     totalTons: formatNum(request.total_weight_quantity),
-    uomLabel: escapeHtml(request.uom || 'Tons'),
+    uomLabel: escapeHtml(unit),
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
-    itemRowsHtml: buildItemRowsHtml(items, { qtyUnit: request.uom || 'Tons' }),
+    itemRowsHtml: rowsHtml,
+    annexHtml,
   });
   return htmlToPdf(html);
 }
@@ -206,30 +337,31 @@ async function generateCertificateOfDestruction(certificate, request, tenant) {
 async function generateCertificateOfDataDestruction(certificate, request, tenant) {
   const items = certificate.items?.length
     ? certificate.items
-    : [{ sl_no: 1, description: request.material_waste_details, qty: request.total_weight_quantity, unit: request.uom || 'nos' }];
+    : [{ sl_no: 1, description: request.material_waste_details, qty: request.total_weight_quantity }];
   const totalUnits = items.reduce((sum, it) => sum + (parseFloat(it.qty) || 0), 0);
+  const unit = capitalize(request.uom || 'Tons');
+  const { rowsHtml, annexHtml } = buildCertRows(items, { startTop: 466.6, lastTop: 552, qtyUnit: 'Nos' });
   const html = renderTemplate(path.join(__dirname, '../templates/certificate-of-data-destruction.html'), {
-    logoDataUri: getLogoDataUri(),
     certNo: certificate.certificate_number,
     companyName: escapeHtml(request.company_name),
     companyAddress: escapeHtml(buildCompanyAddress(request)),
-    material: escapeHtml(request.material_waste_details),
-    units: '',
+    material: escapeHtml(request.material_waste_details || 'Material Destruction'),
+    totalTons: formatNum(request.total_weight_quantity),
     totalUnits: formatNum(totalUnits || request.total_weight_quantity),
+    uomLabel: escapeHtml(unit),
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
-    itemRowsHtml: buildItemRowsHtml(items, { qtyUnit: 'Nos' }),
+    itemRowsHtml: rowsHtml,
+    annexHtml,
   });
   return htmlToPdf(html);
 }
 
 async function generateCarbonFootprintReport(certificate, request, tenant) {
-  const companyLogoHtml = `<div class="co-fallback">${escapeHtml(request.company_name)}</div>`;
   const html = renderTemplate(path.join(__dirname, '../templates/carbon-footprint-report.html'), {
-    logoDataUri: getLogoDataUri(),
-    companyLogoHtml,
     companyName: escapeHtml(request.company_name),
     totalTons: formatNum(request.total_weight_quantity),
+    uomLabel: escapeHtml(String(request.uom || 'tons').toUpperCase()),
     co2SavedNos: formatNum(certificate.co2_saved),
     litersSaved: formatNum(certificate.liters_saved),
     kgSaved: formatNum(certificate.kg_saved),
@@ -237,19 +369,60 @@ async function generateCarbonFootprintReport(certificate, request, tenant) {
   return htmlToPdf(html);
 }
 
+function formatLongDate(d) {
+  if (!d) return '';
+  const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function formatDashDate(d) {
+  if (!d) return '';
+  const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}`;
+}
+
+/** Company letterhead of the Word-style reports: header artwork, optional ISO strip, footer contact strip. */
+function letterheadHtml({ iso }) {
+  const img = (file, style) => `<img class="lh" src="${ASSET_BASE}cert-art/${file}" style="${style}" alt="">`;
+  return [
+    img('letter-top-right.png', 'left:320.4pt; top:0; width:291.6pt;'),
+    iso ? img('letter-logo.png', 'left:0.7pt; top:0; width:179pt;') : img('letter-logo.png', 'left:2pt; top:5.8pt; width:158pt;'),
+    iso ? img('iso-strip.png', 'left:187pt; top:26pt; width:239pt;') : '',
+    img('letter-bottom-left.png', 'left:0; top:697pt; width:268pt;'),
+    img('letter-footer.png', 'left:163pt; top:717pt; width:470pt;'),
+    '<div class="lh" style="left:447.6pt; top:745.2pt; font-size:9pt; color:#9a9a9a;">P.O Box 1111</div>',
+  ].join('');
+}
+
+const letterPage = (inner, iso) => `<div class="page">${letterheadHtml({ iso })}${inner}</div>`;
+
+/** Evidence photos that follow an itemised report: four per page. */
 function buildEvidenceAppendixHtml(photos) {
   if (!photos.length) return '';
-  const items = photos
-    .map((p) => `<div class="evidence-item">
-      <img src="${fileToDataUri(p.file_path)}" alt="Evidence" />
-      <div class="evidence-caption">${escapeHtml((p.photo_stage || 'other').replace(/_/g, ' '))}</div>
-    </div>`)
-    .join('');
-  return `<div class="evidence-page">
-    <div class="evidence-title">Supporting Evidence</div>
-    <div class="evidence-grid">${items}</div>
-  </div>`;
+  const pages = [];
+  for (let i = 0; i < photos.length; i += 4) {
+    const cells = photos.slice(i, i + 4).map((p) => `<div class="ev-cell"><div class="ev-frame"><img src="${fileToDataUri(p.file_path)}" alt="Evidence"></div><div class="ev-cap">${escapeHtml((p.photo_stage || 'other').replace(/_/g, ' '))}</div></div>`).join('');
+    pages.push(letterPage(`<div class="ev-title">SUPPORTING EVIDENCE</div><div class="ev-grid">${cells}</div>`, false));
+  }
+  return pages.join('');
 }
+
+function disposalItemRows(items) {
+  const fit = (value, w) => `<span data-fit="max" data-w="${w}" data-min="7" data-wrap="1">${escapeHtml(value)}</span>`;
+  return items.map((it, idx) => `<tr>
+    <td class="c">${it.sl_no || idx + 1}</td>
+    <td class="c up">${fit(it.description, 68)}</td>
+    <td class="c up">${fit(it.manufacturer || 'N/A', 80)}</td>
+    <td class="c up">${fit(it.model_no || 'N/A', 114)}</td>
+    <td class="c">${fit(it.serial_no || 'N/A', 112)}</td>
+    <td class="c">${formatNum(it.qty)}</td>
+  </tr>`).join('');
+}
+
+const DISPOSAL_THEAD = '<thead><tr><th style="width:33pt">NO.</th><th style="width:76pt">ITEM</th><th style="width:88pt">MFR.</th><th style="width:122pt">MODEL NO.</th><th style="width:120pt">SERIAL NO.</th><th style="width:29pt">QTY</th></tr></thead>';
 
 async function generateDisposalReportItemized(certificate, request, tenant) {
   const items = certificate.items?.length
@@ -257,56 +430,72 @@ async function generateDisposalReportItemized(certificate, request, tenant) {
     : [{ sl_no: 1, description: request.material_waste_details, qty: request.total_weight_quantity, manufacturer: null, model_no: null, serial_no: null }];
   const totalWeightKg = parseFloat(request.total_weight_quantity) * 1000;
   const photos = (request.attachments || []).filter((a) => a.file_type === 'destruction_photo');
+  const issued = formatDashDate(certificate.issued_date);
+  const from = escapeHtml(request.company_name);
+  const fromLines = [buildCompanyAddress(request), request.contact_person, [request.contact_no, request.contact_email].filter(Boolean).join(' | ')]
+    .filter(Boolean).map((l) => `<div>${escapeHtml(l)}</div>`).join('');
+
+  const signature = `<table class="sig"><tr>
+    <td style="width:227pt"><b>Received by:</b><div style="height:15pt"></div><div>Name<b>: Clear Earth Recycling LLC</b></div><div>Date: <b>${issued}</b></div></td>
+    <td><b>Disposed by:</b><div style="height:15pt"></div><div>Name: <b>${from}</b></div><div>Date: <b>${issued}</b></div></td>
+  </tr></table><img class="stamp" src="${ASSET_BASE}cert-art/stamp.png" alt="">`;
+  const signatureBlock = `<div style="position:relative">${signature}</div>`;
+
+  // Pagination by estimated height: a row is one line unless its text is too long for its column even at the
+  // smallest size, in which case it wraps (the fit script does the same on the page).
+  const rowHeight = (it) => {
+    const lines = ([[it.description, 68], [it.manufacturer || 'N/A', 80], [it.model_no || 'N/A', 114], [it.serial_no || 'N/A', 112]])
+      .reduce((m, [v, w]) => Math.max(m, Math.ceil(String(v || '').length / (w / 3.7)) || 1), 1);
+    return lines === 1 ? 15.6 : 3.4 + 8.8 * lines;
+  };
+  const budget = (first) => (first ? 343 : 520); // room for table rows on a page, in points
+  const withSigBudget = (first) => (first ? 250 : 427); // when the sign-off must follow on the same page
+  const plan = [];
+  let cur = { first: true, rows: [], used: 0, sig: false };
+  items.forEach((it) => {
+    const h = rowHeight(it);
+    if (cur.rows.length && cur.used + h > budget(cur.first)) { plan.push(cur); cur = { first: false, rows: [], used: 0, sig: false }; }
+    cur.rows.push(it); cur.used += h;
+  });
+  plan.push(cur);
+  const lastPg = plan[plan.length - 1];
+  if (lastPg.used <= withSigBudget(lastPg.first)) lastPg.sig = true;
+  else plan.push({ first: false, rows: [], used: 0, sig: true });
+
+  const pages = plan.map((pg) => {
+    let inner = '';
+    if (pg.first) {
+      inner += `<div class="ttl" style="top:99.8pt">DISPOSAL REPORT</div>
+      <table class="tf" style="top:128pt"><tr>
+        <td style="width:235.6pt"><div>To,</div><div><b>Clear Earth Recycling LLC</b></div><div>Ware House No: B-03, Dubai Industrial City,<br>Dubai, United Arab Emirates</div><div>Ph: +971-42-414171 | Email: <u style="color:#0563c1">sales@clearearth.ae</u></div></td>
+        <td><div>From,</div><div><b>${from}</b></div>${fromLines}</td>
+      </tr></table>
+      <div class="para" style="top:217.5pt">Thank you for ensuring the safe disposal of E-Waste for certified recycling. All items listed below have been processed and recycled in full compliance with WEEE (Waste Electrical and Electronic Equipment) Directive Standards.</div>
+      <div class="ttl" style="top:271pt">LIST OF THE DISPOSED MATERIALS</div>
+      <table class="tw" style="top:296pt"><tr><td class="a">Total Weight</td><td class="b">${formatNum(totalWeightKg)} Kgs</td></tr></table>`;
+    }
+    const top = pg.first ? 326.5 : 150;
+    const table = pg.rows.length ? `<table class="items">${DISPOSAL_THEAD}<tbody>${disposalItemRows(pg.rows)}</tbody></table>` : '';
+    inner += `<div class="flow" style="top:${top}pt">${table}${pg.sig ? `<div style="height:${pg.rows.length ? 36 : 0}pt"></div>${signatureBlock}` : ''}</div>`;
+    return letterPage(inner, false);
+  }).join('');
 
   const html = renderTemplate(path.join(__dirname, '../templates/disposal-report-itemized.html'), {
-    logoDataUri: getLogoDataUri(),
-    certNo: certificate.certificate_number,
-    toCompany: 'Clear Earth Recycling LLC',
-    toAddress: '#03B, Phase 1, Block B, Dubai Industrial City, Dubai, UAE',
-    fromCompany: escapeHtml(request.company_name),
-    fromAddress: escapeHtml(buildCompanyAddress(request) || request.contact_person),
-    fromContact: escapeHtml(`${request.contact_person} | ${request.contact_no} | ${request.contact_email}`),
-    totalWeightKg: formatNum(totalWeightKg),
-    itemRowsHtml: buildItemRowsHtml(items, { itemized: true }),
-    issuedDate: formatDate(certificate.issued_date),
-    evidenceAppendixHtml: buildEvidenceAppendixHtml(photos),
+    pagesHtml: pages + buildEvidenceAppendixHtml(photos),
   });
   return htmlToPdf(html);
 }
 
 function buildPhotoPagesHtml(photos) {
-  if (!photos.length) return '';
-  // Group consecutive photos of the same stage into pairs (2-per-page), otherwise 1-per-page.
   const stageLabels = {
     arrival: 'MONITORING PHOTOS | ARRIVAL OF THE MATERIALS',
     destruction_in_progress: 'MONITORING PHOTOS | DESTRUCTION IN PROGRESS',
     other: 'MONITORING PHOTOS',
   };
-  const pages = [];
-  let i = 0;
-  while (i < photos.length) {
-    const current = photos[i];
-    const next = photos[i + 1];
-    if (next && next.photo_stage === current.photo_stage) {
-      pages.push({ stage: current.photo_stage, photos: [current, next] });
-      i += 2;
-    } else {
-      pages.push({ stage: current.photo_stage, photos: [current] });
-      i += 1;
-    }
-  }
-  return pages
-    .map((pg) => {
-      const label = stageLabels[pg.stage] || stageLabels.other;
-      const gridClass = pg.photos.length === 2 ? 'photo-grid-2' : 'photo-grid-1';
-      const imgs = pg.photos.map((p) => `<img src="${fileToDataUri(p.file_path)}" alt="Destruction photo" />`).join('');
-      return `<div class="photo-page">
-        <div class="doc-title">DESTRUCTION PICTURES</div>
-        <div class="stage-label">${escapeHtml(label)}</div>
-        <div class="${gridClass}">${imgs}</div>
-      </div>`;
-    })
-    .join('');
+  return photos.map((p) => {
+    const label = stageLabels[p.photo_stage] || stageLabels.other;
+    return letterPage(`<div class="dp-title">DESTRUCTION PICTURES<br>${escapeHtml(label)}</div><div class="photo-frame"><img src="${fileToDataUri(p.file_path)}" alt="Destruction photo"></div>`, true);
+  }).join('');
 }
 
 async function generateDisposalReportPhotos(certificate, request, tenant) {
@@ -321,20 +510,26 @@ async function generateDisposalReportPhotos(certificate, request, tenant) {
     request.req_no ? `Req No.: ${request.req_no}` : null,
     request.boe_no ? `BOE No.: ${request.boe_no}` : null,
     request.barcode ? `Barcode: ${request.barcode}` : null,
-  ].filter(Boolean).join(' | ');
+  ].filter(Boolean).join(', ').replace(/^([^,]*), DOC/, '$1 | DOC');
+
+  const contact = [request.contact_person, request.contact_no ? `Ph: ${request.contact_no}` : null, request.contact_email ? `Em: <u style="color:#0563c1">${escapeHtml(request.contact_email)}</u>` : null]
+    .filter(Boolean).map((v, i) => (i === 0 && request.contact_person ? escapeHtml(v) : v)).join(' | ');
+
+  const row = (label, value) => `<tr><td class="l">${label}</td><td class="v">${value}</td></tr>`;
+  const details = `<div class="dp-title" style="top:103pt">DESTRUCTION PICTURES<br>DETAIL OF THE MATERIALS</div>
+    <table class="dp" style="top:169pt">
+      ${row('Company Name', escapeHtml(request.company_name))}
+      ${row('Waste Location', escapeHtml(buildCompanyAddress(request) || '-'))}
+      ${row('Item Description', escapeHtml(request.material_waste_details))}
+      ${row('Client Contact Details', contact || '-')}
+      ${row('Source', escapeHtml(sourceLine || '-'))}
+      ${row('Date of Collection', escapeHtml(formatLongDate(request.collection_date)))}
+      ${row('Date of Destruction', escapeHtml(formatLongDate(certificate.issued_date)))}
+      ${row('Total Quantity', `${formatNum(request.total_weight_quantity)} ${escapeHtml(request.uom || 'Tons')}`)}
+    </table>`;
 
   const html = renderTemplate(path.join(__dirname, '../templates/disposal-report-photos.html'), {
-    logoDataUri: getLogoDataUri(),
-    certNo: certificate.certificate_number,
-    companyName: escapeHtml(request.company_name),
-    wasteLocation: escapeHtml(buildCompanyAddress(request) || '-'),
-    itemDescription: escapeHtml(request.material_waste_details),
-    clientContact: escapeHtml(`${request.contact_person} | ${request.contact_no} | ${request.contact_email}`),
-    sourceLine: escapeHtml(sourceLine || '-'),
-    collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
-    destructionDate: formatDate(certificate.issued_date),
-    totalQuantity: `${formatNum(request.total_weight_quantity)} ${request.uom || 'Tons'}`,
-    photoPagesHtml: buildPhotoPagesHtml(photos),
+    pagesHtml: letterPage(details, true) + buildPhotoPagesHtml(photos),
   });
   return htmlToPdf(html);
 }
