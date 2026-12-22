@@ -300,8 +300,8 @@ const SALES_SQL = `
 const salesFilter = (tenantId, f = {}, typeIds = null) => {
   let sql = '';
   const rep = { tenantId };
-  if (f.from) { sql += ' AND COALESCE(a.sold_at, o.completed_at) >= :from'; rep.from = new Date(`${f.from}T00:00:00`); }
-  if (f.to) { sql += ' AND COALESCE(a.sold_at, o.completed_at) < :to'; rep.to = new Date(new Date(`${f.to}T00:00:00`).getTime() + 86400000); }
+  if (f.from) { sql += ' AND COALESCE(a.sold_at, o.completed_at, a.updated_at) >= :from'; rep.from = new Date(`${f.from}T00:00:00`); }
+  if (f.to) { sql += ' AND COALESCE(a.sold_at, o.completed_at, a.updated_at) < :to'; rep.to = new Date(new Date(`${f.to}T00:00:00`).getTime() + 86400000); }
   if (f.buyerId) { sql += ' AND a.buyer_company_id = :buyerId'; rep.buyerId = Number(f.buyerId); }
   if (GRADES.includes(f.grade)) { sql += ' AND a.condition_grade = :grade'; rep.grade = f.grade; }
   if (typeIds) { sql += ` AND a.material_type_id IN (${(typeIds || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0).join(',') || '0'})`; }
@@ -322,9 +322,9 @@ const salesReport = async (tenantId, filters = {}, { typeIds = null, showMoney =
   const offset = all ? 0 : Number(filters.offset) || 0;
   const limit = all ? 5000 : Math.min(Number(filters.limit) || 20, 200);
   const rows = await q(`SELECT a.id, a.asset_code, a.item_name, a.make, a.model, a.serial_number, a.condition_grade, a.sale_price, a.sale_currency,
-      COALESCE(a.sold_at, o.completed_at) AS sold_date, a.buyer_company_id, bc.company_name AS buyer_name, b.customer_name AS pickup_name, b.batch_code,
+      COALESCE(a.sold_at, o.completed_at, a.updated_at) AS sold_date, a.buyer_company_id, bc.company_name AS buyer_name, b.customer_name AS pickup_name, b.batch_code,
       o.id AS outbound_id, o.outbound_number, o.gatepass_number, sp.first_name AS sp_first, sp.last_name AS sp_last, pb.first_name AS pb_first, pb.last_name AS pb_last
-    ${SALES_SQL}${sql} ORDER BY COALESCE(a.sold_at, o.completed_at) DESC, a.id DESC LIMIT ${limit} OFFSET ${offset}`, rep);
+    ${SALES_SQL}${sql} ORDER BY COALESCE(a.sold_at, o.completed_at, a.updated_at) DESC, a.id DESC LIMIT ${limit} OFFSET ${offset}`, rep);
   const [{ n }] = await q(`SELECT COUNT(*) AS n ${SALES_SQL}${sql}`, rep);
   const totals = showMoney ? await q(`SELECT COALESCE(a.sale_currency, 'AED') AS currency, COUNT(*) AS units, SUM(a.sale_price) AS value ${SALES_SQL}${sql} GROUP BY COALESCE(a.sale_currency, 'AED')`, rep) : [];
   return {
