@@ -397,6 +397,19 @@ const requestDelivery = async (tenantId, id, { date, notes }, actor = {}) => {
   return getById(tenantId, id);
 };
 
+/** Operations choose the delivery date themselves; there is nothing to request or confirm. */
+const setDeliveryDate = async (tenantId, id, { date, notes }, actor = {}) => {
+  if (!date || Number.isNaN(new Date(date).getTime())) throw ApiError.badRequest('Choose the delivery date');
+  const row = await db.Outbound.findOne({ where: { id, tenant_id: tenantId } });
+  if (!row) throw ApiError.notFound('Outbound entry not found');
+  await row.update({
+    requested_delivery_date: date, confirmed_delivery_date: date, delivery_date_status: 'confirmed', delivery_reschedule_note: null,
+    delivery_notes: notes ? String(notes).trim() : null, delivery_requested_by: actor.userId || null,
+  });
+  await addEvent(row.id, actor.userId, 'delivery_confirmed', `Delivery date set to ${date}${notes ? ` — ${notes}` : ''}`);
+  return getById(tenantId, id);
+};
+
 const confirmDelivery = async (tenantId, id, actor = {}) => {
   const row = await db.Outbound.findOne({ where: { id, tenant_id: tenantId } });
   if (!row) throw ApiError.notFound('Outbound entry not found');
@@ -419,5 +432,5 @@ const pendingCount = (tenantId) => db.Outbound.count({ where: { tenant_id: tenan
 
 module.exports = {
   setGatepassTags, TYPES, STATUSES, availableBatches, create, list, getById, update,
-  requestDelivery, confirmDelivery, requestReschedule, pendingCount,
+  requestDelivery, setDeliveryDate, confirmDelivery, requestReschedule, pendingCount,
 };

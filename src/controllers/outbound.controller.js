@@ -27,6 +27,7 @@ const requestDelivery = asyncHandler(async (req, res) => {
   return ApiResponse.success(res, row, 'Delivery date requested');
 });
 
+const setDeliveryDate = asyncHandler(async (req, res) => ApiResponse.success(res, await outboundService.setDeliveryDate(req.tenant.id, req.params.id, { date: req.body.date, notes: req.body.notes }, actor(req)), 'Delivery date saved'));
 const confirmDelivery = asyncHandler(async (req, res) => ApiResponse.success(res, await outboundService.confirmDelivery(req.tenant.id, req.params.id, actor(req)), 'Delivery date confirmed'));
 
 const requestReschedule = asyncHandler(async (req, res) => ApiResponse.success(res, await outboundService.requestReschedule(req.tenant.id, req.params.id, req.body.note, actor(req)), 'Reschedule requested'));
@@ -64,4 +65,4 @@ const create = asyncHandler(async (req, res) => ApiResponse.created(res, await o
 
 const gatepassTags = asyncHandler(async (req, res) => ApiResponse.success(res, await outboundService.setGatepassTags(req.tenant.id, req.params.id, req.body.items, actor(req)), 'Gatepass tags saved'));
 
-module.exports = { gatepassTags, availableBatches, create, parties, list, getById, update, requestDelivery, confirmDelivery, requestReschedule, getPdf };
+module.exports = { gatepassTags, availableBatches, create, parties, list, getById, update, requestDelivery, setDeliveryDate, confirmDelivery, requestReschedule, getPdf };
