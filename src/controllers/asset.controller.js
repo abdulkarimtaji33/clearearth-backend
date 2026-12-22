@@ -1,6 +1,7 @@
 const QRCode = require('qrcode');
 const { appLink } = require('../utils/qrLink');
 const service = require('../services/asset.service');
+const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 const { asyncHandler } = require('../middlewares/errorHandler');
 const { getPaginationParams } = require('../utils/helpers');
@@ -20,7 +21,11 @@ const forBatch = asyncHandler(async (req, res) => ApiResponse.success(res, await
 const create = asyncHandler(async (req, res) => ApiResponse.created(res, await service.create(req.tenant.id, req.params.batchId, req.body, req.user, typeIds(req)), 'Asset recorded'));
 const getById = asyncHandler(async (req, res) => ApiResponse.success(res, await service.getById(req.tenant.id, req.params.id, typeIds(req))));
 const update = asyncHandler(async (req, res) => ApiResponse.success(res, await service.update(req.tenant.id, req.params.id, req.body, req.user, typeIds(req)), 'Asset saved'));
-const setStatus = asyncHandler(async (req, res) => ApiResponse.success(res, await service.setStatus(req.tenant.id, req.params.id, req.body.status, req.body.note, req.user, typeIds(req)), 'Status changed'));
+const setStatus = asyncHandler(async (req, res) => {
+  // Selling is done by operations; roles that cannot see prices (the IT Technician) record assets but do not sell them.
+  if (req.body.status === 'sold' && !(req.access || req.user?.access)?.has?.('outbound.update')) throw ApiError.forbidden('Only operations can record the sale of an asset');
+  return ApiResponse.success(res, await service.setStatus(req.tenant.id, req.params.id, req.body.status, req.body.note, req.user, typeIds(req), { price: req.body.price, buyerCompanyId: req.body.buyerCompanyId, soldAt: req.body.soldAt, currency: req.body.currency }), 'Status changed');
+});
 const addPhotos = asyncHandler(async (req, res) => ApiResponse.success(res, await service.addPhotos(req.tenant.id, req.params.id, req.files || [], req.user, typeIds(req)), 'Photos added'));
 const removePhoto = asyncHandler(async (req, res) => ApiResponse.success(res, await service.removePhoto(req.tenant.id, req.params.id, req.params.photoId, req.user, typeIds(req)), 'Photo removed'));
 
@@ -31,4 +36,24 @@ const qr = asyncHandler(async (req, res) => {
   res.type('png').send(png);
 });
 
-module.exports = { list, specLabels, checkSerial, forBatch, create, getById, update, setStatus, addPhotos, removePhoto, qr };
+const showMoney = (req) => !((req.access || req.user?.access)?.hidesField?.('financials'));
+
+const salesReport = asyncHandler(async (req, res) => {
+  const pagination = getPaginationParams(req.query.page, req.query.pageSize);
+  const r = await service.salesReport(req.tenant.id, { ...req.query, ...pagination }, { typeIds: typeIds(req), showMoney: showMoney(req) });
+  return ApiResponse.paginated(res, r.rows, { page: pagination.page, pageSize: pagination.pageSize, totalItems: r.total, summary: { totals: r.totals, showMoney: r.showMoney } });
+});
+
+const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const salesExport = asyncHandler(async (req, res) => {
+  const r = await service.salesReport(req.tenant.id, req.query, { typeIds: typeIds(req), showMoney: showMoney(req), all: true });
+  const head = ['Date', 'Sales person', 'Pickup name', 'Asset code', 'Item name', 'Serial number', 'Condition', 'Buyer name', 'Gatepass', ...(r.showMoney ? ['Price', 'Currency'] : []), 'Prepared by'];
+  const lines = r.rows.map((x) => [x.date ? new Date(x.date).toISOString().slice(0, 10) : '', x.salesPerson, x.pickupName, x.assetCode, [x.itemName, x.make, x.model].filter(Boolean).join(' '), x.serialNumber, x.condition ? `Grade ${x.condition}` : '', x.buyerName, x.gatepass, ...(r.showMoney ? [x.price, x.currency] : []), x.preparedBy].map(csvCell).join(','));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="asset-sales-report.csv"');
+  return res.send(`\ufeff${[head.map(csvCell).join(','), ...lines].join('\r\n')}`);
+});
+
+const eligibleForSale = asyncHandler(async (req, res) => ApiResponse.success(res, await service.eligibleForSale(req.tenant.id, { search: req.query.search, excludeOutboundId: req.query.excludeOutboundId })));
+
+module.exports = { salesReport, salesExport, eligibleForSale, list, specLabels, checkSerial, forBatch, create, getById, update, setStatus, addPhotos, removePhoto, qr };

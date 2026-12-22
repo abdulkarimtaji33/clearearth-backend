@@ -13,7 +13,9 @@ const { Op } = db.Sequelize;
 
 const STATUSES = { in_stock: 'In stock', reserved: 'Reserved', sold: 'Sold', scrapped: 'Scrapped' };
 const LOCKED = ['sold', 'scrapped'];
-const GRADES = ['A', 'B', 'C'];
+const GRADES = ['A', 'B', 'C', 'D'];
+/** Grade D is e-waste that cannot be sold: it is not offered for sale and cannot go on a sale outbound. */
+const NOT_FOR_SALE = ['D'];
 const CLOSED_BATCH = ['sold', 'transferred', 'disposed', 'destroyed'];
 /** Weight / volume units cannot be counted one by one. */
 const BULK_UOM = /^(kg|kgs|kilo\w*|g|gm|gms|gram\w*|t|ton|tons|tonne\w*|mt|lb|lbs|pound\w*|l|ltr|lit(re|er)\w*|m3|cbm)$/i;
@@ -60,6 +62,8 @@ const listInclude = [
   { model: db.WarehouseBatch, as: 'batch', attributes: ['id', 'batch_code', 'customer_name'], required: false },
   { model: db.Grn, as: 'grn', attributes: ['id', 'grn_number'], required: false },
   { model: db.MaterialType, as: 'materialType', attributes: ['id', 'display_name', 'value'], required: false },
+  { model: db.Company, as: 'buyer', attributes: ['id', 'company_name'], required: false },
+  { model: db.Outbound, as: 'outbound', attributes: ['id', 'outbound_number', 'gatepass_number'], required: false },
 ];
 
 const list = async (tenantId, filters = {}, typeIds = null) => {
@@ -210,15 +214,131 @@ const update = async (tenantId, id, body, user, typeIds = null) => {
   return getById(tenantId, id);
 };
 
-const setStatus = async (tenantId, id, status, note, user, typeIds = null) => {
+/** Why this asset cannot be sold (null = it can). */
+const saleBlocker = (asset) => {
+  if (!asset.condition_grade) return 'Set the condition grade (A, B or C) before selling this asset.';
+  if (NOT_FOR_SALE.includes(asset.condition_grade)) return 'Grade D items are not eligible for sale.';
+  if (asset.status === 'sold') return 'This asset is already sold.';
+  if (asset.status === 'scrapped') return 'A scrapped asset cannot be sold.';
+  return null;
+};
+
+const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+/**
+ * Changes an asset's status. Selling needs a price and the buyer; they are kept on the asset and show in the sales report.
+ * sale = { price, buyerCompanyId, soldAt?, currency? }
+ */
+const setStatus = async (tenantId, id, status, note, user, typeIds = null, sale = null) => {
   if (!STATUSES[status]) throw ApiError.badRequest('Choose a valid status');
   const asset = await findOwn(tenantId, id, typeIds);
-  if (asset.status !== status) {
-    const from = STATUSES[asset.status];
-    await asset.update({ status, updated_by: user?.id || null });
-    await logEvent(tenantId, asset.id, 'status', `${from} → ${STATUSES[status]}${clean(note, 500) ? `: ${clean(note, 500)}` : ''}`, user?.id);
+  if (asset.status === status) return getById(tenantId, id);
+  const from = STATUSES[asset.status];
+  const patch = { status, updated_by: user?.id || null };
+  let detail = '';
+  if (status === 'sold') {
+    const blocker = saleBlocker(asset);
+    if (blocker) throw ApiError.badRequest(blocker);
+    const price = money(sale?.price);
+    if (!(price > 0)) throw ApiError.badRequest('Enter the sale price');
+    const buyer = sale?.buyerCompanyId ? await db.Company.findOne({ where: { id: Number(sale.buyerCompanyId), tenant_id: tenantId }, attributes: ['id', 'company_name'] }) : null;
+    if (!buyer) throw ApiError.badRequest('Select the buyer');
+    const soldAt = sale?.soldAt ? new Date(sale.soldAt) : new Date();
+    if (Number.isNaN(soldAt.getTime())) throw ApiError.badRequest('The sale date is not valid');
+    Object.assign(patch, { sale_price: price, sale_currency: clean(sale?.currency, 10) || 'AED', buyer_company_id: buyer.id, sold_at: soldAt, sold_by: user?.id || null, outbound_id: null });
+    detail = ` to ${buyer.company_name} for ${patch.sale_currency} ${price}`;
+  } else if (asset.status === 'sold') {
+    if (asset.outbound_id) throw ApiError.badRequest('This asset was sold on an outbound gatepass, so its status cannot be changed here.');
+    Object.assign(patch, { sale_price: null, sale_currency: null, buyer_company_id: null, sold_at: null, sold_by: null });
   }
+  await asset.update(patch);
+  await logEvent(tenantId, asset.id, 'status', `${from} → ${STATUSES[status]}${detail}${clean(note, 500) ? `: ${clean(note, 500)}` : ''}`, user?.id);
   return getById(tenantId, id);
+};
+
+/** Assets that operations can put on a sale outbound: in stock, graded A-C and not already on another open outbound. */
+const eligibleForSale = async (tenantId, { search, excludeOutboundId } = {}) => {
+  const term = String(search || '').trim();
+  const where = { tenant_id: tenantId, status: 'in_stock', condition_grade: { [Op.in]: GRADES.filter((g) => !NOT_FOR_SALE.includes(g)) } };
+  const and = [db.sequelize.literal(`\`Asset\`.\`id\` NOT IN (SELECT i.asset_id FROM outbound_items i JOIN outbounds o ON o.id = i.outbound_id WHERE o.status = 'pending_outbound' AND i.asset_id IS NOT NULL AND o.id <> ${Number(excludeOutboundId) || 0})`)];
+  if (term) {
+    const s = `%${term}%`;
+    and.push({ [Op.or]: ['asset_code', 'item_name', 'make', 'model', 'serial_number', 'location'].map((c) => ({ [c]: { [Op.like]: s } })) });
+  }
+  const rows = await db.Asset.findAll({
+    where: { ...where, [Op.and]: and },
+    include: [{ model: db.WarehouseBatch, as: 'batch', attributes: ['id', 'batch_code', 'customer_name', 'status'], required: false }, { model: db.Grn, as: 'grn', attributes: ['id', 'grn_number'], required: false }],
+    order: [['id', 'DESC']], limit: 500,
+  });
+  return rows.map((r) => r.get({ plain: true })).filter((a) => !a.batch || !CLOSED_BATCH.includes(a.batch.status));
+};
+
+/** Marks assets sold when their outbound gatepass is issued (called inside the outbound transaction). */
+const markSoldOnOutbound = async (tenantId, lines, { companyId, outboundId, currency, userId, transaction }) => {
+  for (const line of lines) {
+    const asset = await db.Asset.findOne({ where: { id: line.assetId, tenant_id: tenantId }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!asset) throw ApiError.badRequest('An asset on this outbound no longer exists');
+    const blocker = saleBlocker(asset);
+    if (blocker) throw ApiError.badRequest(`${asset.asset_code}: ${blocker}`);
+    const price = money(line.price);
+    if (!(price > 0)) throw ApiError.badRequest(`Enter the sale price for ${asset.asset_code}`);
+    await asset.update({ status: 'sold', sale_price: price, sale_currency: currency || 'AED', buyer_company_id: companyId, sold_at: new Date(), sold_by: userId || null, outbound_id: outboundId, updated_by: userId || null }, { transaction });
+    await logEvent(tenantId, asset.id, 'status', `In stock → Sold on outbound for ${currency || 'AED'} ${price}`, userId, transaction);
+  }
+};
+
+const SALES_SQL = `
+  FROM assets a
+  JOIN warehouse_batches b ON b.id = a.warehouse_batch_id
+  LEFT JOIN outbounds o ON o.id = a.outbound_id
+  LEFT JOIN companies bc ON bc.id = a.buyer_company_id
+  LEFT JOIN deals d ON d.id = b.deal_id
+  LEFT JOIN users sp ON sp.id = d.assigned_to
+  LEFT JOIN users pb ON pb.id = COALESCE(o.created_by, a.sold_by)
+ WHERE a.tenant_id = :tenantId AND a.status = 'sold'`;
+
+const salesFilter = (tenantId, f = {}, typeIds = null) => {
+  let sql = '';
+  const rep = { tenantId };
+  if (f.from) { sql += ' AND COALESCE(a.sold_at, o.completed_at) >= :from'; rep.from = new Date(`${f.from}T00:00:00`); }
+  if (f.to) { sql += ' AND COALESCE(a.sold_at, o.completed_at) < :to'; rep.to = new Date(new Date(`${f.to}T00:00:00`).getTime() + 86400000); }
+  if (f.buyerId) { sql += ' AND a.buyer_company_id = :buyerId'; rep.buyerId = Number(f.buyerId); }
+  if (GRADES.includes(f.grade)) { sql += ' AND a.condition_grade = :grade'; rep.grade = f.grade; }
+  if (typeIds) { sql += ` AND a.material_type_id IN (${(typeIds || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0).join(',') || '0'})`; }
+  const term = String(f.search || '').trim();
+  if (term) {
+    sql += ' AND (a.asset_code LIKE :s OR a.item_name LIKE :s OR a.make LIKE :s OR a.model LIKE :s OR a.serial_number LIKE :s OR bc.company_name LIKE :s OR b.customer_name LIKE :s OR o.gatepass_number LIKE :s)';
+    rep.s = `%${term}%`;
+  }
+  return { sql, rep };
+};
+
+const fullName = (r, p) => [r[`${p}_first`], r[`${p}_last`]].filter(Boolean).join(' ') || null;
+
+/** Sold assets with everything the sales report needs: date, sales person, pickup name, item, condition, buyer, gatepass, price, prepared by. */
+const salesReport = async (tenantId, filters = {}, { typeIds = null, showMoney = true, all = false } = {}) => {
+  const { sql, rep } = salesFilter(tenantId, filters, typeIds);
+  const q = (text, r) => db.sequelize.query(text, { replacements: r, type: db.sequelize.QueryTypes.SELECT });
+  const offset = all ? 0 : Number(filters.offset) || 0;
+  const limit = all ? 5000 : Math.min(Number(filters.limit) || 20, 200);
+  const rows = await q(`SELECT a.id, a.asset_code, a.item_name, a.make, a.model, a.serial_number, a.condition_grade, a.sale_price, a.sale_currency,
+      COALESCE(a.sold_at, o.completed_at) AS sold_date, a.buyer_company_id, bc.company_name AS buyer_name, b.customer_name AS pickup_name, b.batch_code,
+      o.id AS outbound_id, o.outbound_number, o.gatepass_number, sp.first_name AS sp_first, sp.last_name AS sp_last, pb.first_name AS pb_first, pb.last_name AS pb_last
+    ${SALES_SQL}${sql} ORDER BY COALESCE(a.sold_at, o.completed_at) DESC, a.id DESC LIMIT ${limit} OFFSET ${offset}`, rep);
+  const [{ n }] = await q(`SELECT COUNT(*) AS n ${SALES_SQL}${sql}`, rep);
+  const totals = showMoney ? await q(`SELECT COALESCE(a.sale_currency, 'AED') AS currency, COUNT(*) AS units, SUM(a.sale_price) AS value ${SALES_SQL}${sql} GROUP BY COALESCE(a.sale_currency, 'AED')`, rep) : [];
+  return {
+    rows: rows.map((r) => ({
+      id: r.id, assetCode: r.asset_code, date: r.sold_date, salesPerson: fullName(r, 'sp'), pickupName: r.pickup_name || null,
+      itemName: r.item_name, make: r.make, model: r.model, serialNumber: r.serial_number, condition: r.condition_grade,
+      buyerId: r.buyer_company_id, buyerName: r.buyer_name || null, gatepass: r.gatepass_number || null, outboundId: r.outbound_id, outboundNumber: r.outbound_number || null,
+      price: showMoney ? (r.sale_price == null ? null : Number(r.sale_price)) : undefined, currency: showMoney ? (r.sale_currency || 'AED') : undefined,
+      preparedBy: fullName(r, 'pb'), batchCode: r.batch_code,
+    })),
+    total: Number(n) || 0,
+    totals: totals.map((t) => ({ currency: t.currency, units: Number(t.units), value: money(t.value) })),
+    showMoney,
+  };
 };
 
 const addPhotos = async (tenantId, id, files, user, typeIds = null) => {
@@ -275,4 +395,4 @@ const serialInUse = async (tenantId, serial, exceptId) => {
   return row ? row.asset_code : null;
 };
 
-module.exports = { STATUSES, list, getById, forBatch, create, update, setStatus, addPhotos, removePhoto, specLabels, serialInUse };
+module.exports = { STATUSES, GRADES, NOT_FOR_SALE, saleBlocker, eligibleForSale, markSoldOnOutbound, salesReport, list, getById, forBatch, create, update, setStatus, addPhotos, removePhoto, specLabels, serialInUse };

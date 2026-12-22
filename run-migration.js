@@ -4371,6 +4371,16 @@ async function runMigration() {
       }
     }
 
+    // Asset sales: price, buyer, date and the outbound they left on. Outbound lines can now be single assets.
+    for (const col of [
+      'sale_price DECIMAL(15,2) NULL', 'sale_currency VARCHAR(10) NULL', 'buyer_company_id INT NULL',
+      'sold_at DATETIME NULL', 'sold_by INT NULL', 'outbound_id INT NULL',
+    ]) {
+      try { await db.sequelize.query(`ALTER TABLE assets ADD COLUMN ${col}`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  assets.${col.split(' ')[0]}:`, e.message); }
+    }
+    try { await db.sequelize.query('ALTER TABLE assets ADD INDEX idx_asset_sold (tenant_id, sold_at)'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  assets.idx_asset_sold:', e.message); }
+    try { await db.sequelize.query('ALTER TABLE outbound_items ADD COLUMN asset_id INT NULL, ADD INDEX idx_oi_asset (asset_id)'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  outbound_items.asset_id:', e.message); }
+
     console.log('✅ Migration completed successfully!');
     process.exit(0);
   } catch (error) {
