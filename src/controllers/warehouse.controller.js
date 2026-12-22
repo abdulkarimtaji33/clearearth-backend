@@ -19,6 +19,11 @@ const meta = asyncHandler(async (req, res) => ApiResponse.success(res, {
 }));
 
 const filterOptions = asyncHandler(async (req, res) => ApiResponse.success(res, await service.filterOptions(req.tenant.id, typeIds(req))));
+const dashboard = asyncHandler(async (req, res) => {
+  const access = req.access || req.user?.access;
+  const data = await require('../services/inventoryDashboard.service').build(req.tenant.id, { days: req.query.days, uom: req.query.uom }, { typeIds: typeIds(req), showMoney: !(access?.hidesField?.('financials')) });
+  return ApiResponse.success(res, data);
+});
 const summary = asyncHandler(async (req, res) => ApiResponse.success(res, await service.summary(req.tenant.id, typeIds(req))));
 
 const tags = asyncHandler(async (req, res) => ApiResponse.success(res, await service.listTags(req.tenant.id)));
@@ -58,4 +63,5 @@ const qr = asyncHandler(async (req, res) => {
   return res.send(png);
 });
 
-module.exports = { meta, filterOptions, summary, tags, createTag, list, getById, scan, addTag, removeTag, action, split, qr };
+module.exports = {
+  dashboard, meta, filterOptions, summary, tags, createTag, list, getById, scan, addTag, removeTag, action, split, qr };

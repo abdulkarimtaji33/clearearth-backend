@@ -10,6 +10,8 @@ const getAll = async (tenantId, filters) => {
 
   if (search) {
     where[Op.or] = [
+      // The item code is the record id, so a number also finds that exact item.
+      ...(/^\d+$/.test(String(search).trim()) ? [{ id: Number(String(search).trim()) }] : []),
       { name: { [Op.like]: `%${search}%` } },
       { description: { [Op.like]: `%${search}%` } },
     ];

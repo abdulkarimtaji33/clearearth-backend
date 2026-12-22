@@ -7,6 +7,7 @@ router.use(authenticate);
 
 router.get('/meta', authorize('warehouse.read', 'grn.read'), controller.meta);
 router.get('/filter-options', authorize('warehouse.read', 'grn.read'), controller.filterOptions);
+router.get('/dashboard', authorize('warehouse.read', 'grn.read'), controller.dashboard);
 router.get('/summary', authorize('warehouse.read', 'grn.read'), controller.summary);
 router.get('/tags', authorize('warehouse.read', 'grn.read'), controller.tags);
 router.post('/tags', authorize('warehouse.update', 'grn.update'), controller.createTag);
