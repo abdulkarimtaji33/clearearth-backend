@@ -238,6 +238,7 @@ const startPickup = async (tenantId, userId, taskId) => {
   if (task.status === 'completed') throw ApiError.badRequest('Task is already completed');
 
   await task.update({ status: 'in_progress', start_date: task.start_date || todayStr() });
+  await require('./fleet/trip.service').pickupStarted(tenantId, task.id);
   return { taskId: task.id, status: 'in_progress' };
 };
 
@@ -273,6 +274,7 @@ const markPickedUp = async (tenantId, userId, taskId, { quantity, uom, condition
     await db.WorkOrderTaskFile.bulkCreate(fileRecords);
   }
 
+  await require('./fleet/trip.service').pickupCompleted(tenantId, task.id, { quantity: updates.pickup_quantity, uom: updates.pickup_uom });
   return { taskId: task.id, status: 'completed' };
 };
 

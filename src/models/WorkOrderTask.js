@@ -56,6 +56,11 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.TEXT,
         allowNull: true,
       },
+      vehicle_id: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        comment: 'Fleet vehicle assigned to this (pickup) task',
+      },
       pickup_quantity: {
         type: DataTypes.STRING(100),
         allowNull: true,

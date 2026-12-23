@@ -80,7 +80,14 @@ const saveTaskPickupNote = asyncHandler(async (req, res) => {
 });
 
 const updateTaskAssignment = asyncHandler(async (req, res) => {
-  const { assignedTo, assigneeIds, helperIds } = req.body;
+  const { assignedTo, assigneeIds, helperIds, vehicleId, overrideReason } = req.body;
+  // The vehicle is checked first (double bookings, papers, licence) so a refused vehicle leaves the task unchanged.
+  if (vehicleId !== undefined) {
+    const driverId = Array.isArray(assigneeIds) ? assigneeIds[0] : assignedTo;
+    await require('../services/fleet/trip.service').syncPickup(
+      req.tenant.id, req.params.taskId, { vehicleId: vehicleId || null, driverId: driverId || null, overrideReason }, req.user
+    );
+  }
   const task = await workOrderService.updateTaskAssignment(
     req.tenant.id, req.params.id, req.params.taskId, Array.isArray(assigneeIds) ? assigneeIds : assignedTo, helperIds
   );

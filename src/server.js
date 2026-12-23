@@ -51,6 +51,8 @@ const startServer = async () => {
       logger.info(`🌐 Server running on port ${PORT}`);
       logger.info(`🔗 API URL: http://localhost:${PORT}/api/${config.app.version}`);
       logger.info(`📚 Documentation: http://localhost:${PORT}/api/${config.app.version}/docs`);
+      // Daily fleet reminders (papers, licences, services, leases).
+      try { require('./services/fleet/alerts.service').start(); } catch (e) { logger.error(`Fleet reminders not started: ${e.message}`); }
     });
 
     // Graceful shutdown

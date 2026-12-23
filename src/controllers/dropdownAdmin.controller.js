@@ -30,6 +30,9 @@ const REGISTRY = [
   { key: 'storage_facilities', label: 'Storage facilities', group: 'Operations', model: 'StorageFacility', tenant: true, nameField: 'name', description: 'Warehouses and storage locations' },
   { key: 'work_types', label: 'Work types', group: 'Operations', model: 'WorkType', tenant: true, nameField: 'name', orderField: 'display_order', description: 'Types of work on work orders' },
   { key: 'document_types', label: 'Document types', group: 'Operations', model: 'DocumentType', tenant: true, tenantOrShared: true, nameField: 'name', description: 'Kinds of documents that can be attached' },
+  // Fleet
+  ...[['fleet_vehicle_types', 'Vehicle types', 'vehicle_type', 'Kinds of vehicle in the fleet'], ['fleet_fuel_types', 'Fuel types', 'fuel_type', 'Fuel a vehicle runs on'], ['fleet_doc_types', 'Vehicle paper types', 'doc_type', 'Papers kept for each vehicle (registration, insurance, permits)'], ['fleet_service_types', 'Service types', 'service_type', 'Kinds of service and repair'], ['fleet_cost_categories', 'Other fleet costs', 'cost_category', 'Fines, Salik, parking and other vehicle costs']]
+    .map(([key, label, kind, description]) => ({ key, label, group: 'Fleet', model: 'FleetLookup', tenant: true, nameField: 'name', fixed: { kind }, description })),
   // Accounts
   { key: 'expense_categories', label: 'Expense categories', group: 'Accounts', model: 'ExpenseCategory', tenant: true, nameField: 'name', valueField: 'value', orderField: 'display_order', description: 'Categories for expenses' },
   { key: 'payment_status', label: 'Payment statuses', group: 'Accounts', model: 'PaymentStatus', workflow: true, description: 'Payment states' },
@@ -50,7 +53,8 @@ const find = (key) => {
 /** Rows of this list that belong to the user's company (shared lists have no company). */
 const scopeWhere = (reg, req) => {
   if (!reg.tenant) return {};
-  return reg.tenantOrShared ? { [Op.or]: [{ tenant_id: req.tenant.id }, { tenant_id: null }] } : { tenant_id: req.tenant.id };
+  const base = reg.tenantOrShared ? { [Op.or]: [{ tenant_id: req.tenant.id }, { tenant_id: null }] } : { tenant_id: req.tenant.id };
+  return { ...base, ...(reg.fixed || {}) };
 };
 
 const slug = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
@@ -73,6 +77,7 @@ const sortRows = (reg, rows) => rows.sort((a, b) => {
 
 /** Every managed dropdown with how many values it has. */
 exports.listCategories = asyncHandler(async (req, res) => {
+  await require('../services/fleet/lookup.service').ensureDefaults(req.tenant.id);
   const out = [];
   for (const reg of REGISTRY) {
     const Model = db[reg.model];
@@ -112,7 +117,7 @@ exports.addValue = asyncHandler(async (req, res) => {
   const label = cleanLabel(req.body?.label);
   await assertUnique(reg, Model, req, label);
 
-  const data = { [reg.nameField]: label, is_active: true };
+  const data = { [reg.nameField]: label, is_active: true, ...(reg.fixed || {}) };
   if (reg.tenant) data.tenant_id = req.tenant.id;
   if (reg.orderField) {
     const max = Number(await Model.max(reg.orderField, { where: scopeWhere(reg, req) })) || 0;

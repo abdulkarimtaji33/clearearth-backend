@@ -161,8 +161,11 @@ const EmployeeHistory = require('./EmployeeHistory')(sequelize, DataTypes);
 const ProfileChangeRequest = require('./ProfileChangeRequest')(sequelize, DataTypes);
 const EmployeeAsset = require('./EmployeeAsset')(sequelize, DataTypes);
 
+const fleetModels = require('./fleet.models')(sequelize, DataTypes);
+
 // Create db object with all models
 const db = {
+  ...fleetModels,
   sequelize,
   Sequelize,
   Tenant,

@@ -602,6 +602,12 @@ const updateTaskStatus = async (tenantId, workOrderId, taskId, status) => {
   const task = await db.WorkOrderTask.findOne({ where: { id: taskId, work_order_id: workOrderId } });
   if (!task) throw ApiError.notFound('Task not found');
   await task.update({ status });
+  // A pickup with a fleet vehicle keeps its trip in step when operations changes the status here.
+  if (task.vehicle_id) {
+    const fleetTrips = require('./fleet/trip.service');
+    if (status === 'in_progress') await fleetTrips.pickupStarted(tenantId, task.id);
+    if (status === 'completed') await fleetTrips.pickupCompleted(tenantId, task.id, {});
+  }
   return task;
 };
 

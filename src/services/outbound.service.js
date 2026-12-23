@@ -286,6 +286,15 @@ async function issueGatepass(tenantId, row, patch, userId, t) {
   return `${patch.gatepass_number} (${type.replace('_', ' ')})`;
 }
 
+/** A fleet vehicle picked on the form: its plate fills the vehicle number so gatepasses and searches keep working. */
+async function fleetVehicle(tenantId, vehicleId, t) {
+  if (!vehicleId) return null;
+  const v = await db.Vehicle.findOne({ where: { id: Number(vehicleId) || 0, tenant_id: tenantId }, transaction: t });
+  if (!v) throw ApiError.badRequest('Vehicle not found');
+  if (v.status === 'retired') throw ApiError.badRequest(`${v.code} is retired and cannot be used`);
+  return { id: v.id, no: [v.plate_source, v.plate_code, v.plate_number].filter(Boolean).join(' ').slice(0, 50) };
+}
+
 /** New outbound entry from warehouse batches. With a type it is issued straight away (gatepass). */
 const create = async (tenantId, body, actor = {}) => {
   const lines = Array.isArray(body.lines) ? body.lines : [];
@@ -298,12 +307,13 @@ const create = async (tenantId, body, actor = {}) => {
     if (!first) throw ApiError.badRequest('Batch not found');
     const deal = first.deal_id ? await db.Deal.findOne({ where: { id: first.deal_id, tenant_id: tenantId }, attributes: ['id', 'currency'], transaction: t }) : null;
     const grn = first.grn_id ? await db.Grn.findByPk(first.grn_id, { attributes: ['id', 'work_order_id'], transaction: t }) : null;
+    const fv = await fleetVehicle(tenantId, body.vehicleId, t);
     const row = await db.Outbound.create({
       tenant_id: tenantId, outbound_number: await nextNumber(tenantId, t), grn_id: first.grn_id || null, deal_id: first.deal_id || null,
       work_order_id: grn?.work_order_id || null, currency: body.currency || deal?.currency || 'AED', status: 'pending_outbound',
       company_id: type && type !== 'sale' ? null : body.companyId || null,
       supplier_id: type === 'sale' ? null : body.supplierId || null,
-      vehicle_no: String(body.vehicleNo || '').trim() || null, person_in_charge: String(body.personInCharge || '').trim() || null,
+      vehicle_id: fv ? fv.id : null, vehicle_no: fv ? fv.no : (String(body.vehicleNo || '').trim() || null), person_in_charge: String(body.personInCharge || '').trim() || null,
       description: String(body.description || '').trim() || null, created_by: actor.userId || null,
     }, { transaction: t });
     await setLines(tenantId, row, lines, t, type);
@@ -316,6 +326,10 @@ const create = async (tenantId, body, actor = {}) => {
     }
     return row.id;
   });
+  if (type) {
+    const done = await db.Outbound.findOne({ where: { id, tenant_id: tenantId } });
+    if (done?.vehicle_id) await require('./fleet/trip.service').outboundDispatched(tenantId, done.get({ plain: true }), actor.userId);
+  }
   return getById(tenantId, id);
 };
 
@@ -330,6 +344,11 @@ const update = async (tenantId, id, body, actor = {}) => {
 
     for (const [k, col] of [['vehicleNo', 'vehicle_no'], ['personInCharge', 'person_in_charge'], ['description', 'description'], ['notes', 'notes']]) {
       if (body[k] !== undefined) patch[col] = String(body[k] ?? '').trim() || null;
+    }
+    if (body.vehicleId !== undefined) {
+      const fv = await fleetVehicle(tenantId, body.vehicleId, t);
+      patch.vehicle_id = fv ? fv.id : null;
+      if (fv) patch.vehicle_no = fv.no;
     }
 
     if (completed) {
@@ -355,6 +374,10 @@ const update = async (tenantId, id, body, actor = {}) => {
       for (const [a, d] of log) await addEvent(row.id, actor.userId, a, d, t);
     }
     await t.commit();
+    if (!completed && patch.status === 'completed') {
+      const done = await db.Outbound.findOne({ where: { id, tenant_id: tenantId } });
+      if (done?.vehicle_id) await require('./fleet/trip.service').outboundDispatched(tenantId, done.get({ plain: true }), actor.userId);
+    }
     return getById(tenantId, id);
   } catch (e) {
     await t.rollback();
