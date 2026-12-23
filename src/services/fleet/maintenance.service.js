@@ -85,7 +85,7 @@ const upcoming = async (tenantId) => {
 const recordInclude = [
   { model: db.Vehicle, as: 'vehicle', attributes: vehicleBrief },
   { model: db.VehicleServicePlan, as: 'plan', attributes: ['id', 'name'], required: false },
-  { model: db.Supplier, as: 'supplier', attributes: ['id', 'supplier_name'], required: false },
+  { model: db.Supplier, as: 'supplier', attributes: ['id', 'company_name'], required: false },
 ];
 
 const list = async (tenantId, f = {}) => {
