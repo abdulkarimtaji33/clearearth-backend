@@ -74,8 +74,8 @@ const queue = async (tenantId, f = {}) => {
   for (const kind of kinds) {
     const K = KINDS[kind];
     const where = { tenant_id: tenantId };
-    if (f.status && ['pending', 'approved', 'rejected', 'draft'].includes(f.status)) where.accounts_status = f.status;
-    else where.accounts_status = { [Op.ne]: 'draft' };
+    // Every status is loaded so the tiles above the list stay right while one status is selected; the list is filtered below.
+    where.accounts_status = { [Op.ne]: 'draft' };
     if (f.vehicleId) where.vehicle_id = Number(f.vehicleId);
     if (from || to) where[K.dateCol] = { ...(from ? { [Op.gte]: from } : {}), ...(to ? { [Op.lte]: to } : {}) };
     const found = await K.Model().findAll({ where, include: [{ model: db.Vehicle, as: 'vehicle', attributes: vehicleBrief }, { model: db.User, as: 'creator', attributes: ['id', 'first_name', 'last_name'], required: false }], order: [[K.dateCol, 'DESC'], ['id', 'DESC']], limit: 1000 });
@@ -94,6 +94,7 @@ const queue = async (tenantId, f = {}) => {
   out.forEach((r) => { if (totals[r.status] != null) totals[r.status] += r.amount; });
   const counts = { pending: 0, approved: 0, rejected: 0 };
   out.forEach((r) => { if (counts[r.status] != null) counts[r.status] += 1; });
+  if (['pending', 'approved', 'rejected'].includes(f.status)) out = out.filter((r) => r.status === f.status);
   const total = out.length;
   const page = out.slice(f.offset || 0, (f.offset || 0) + (f.limit || 25));
   // The chart of accounts row each cost normally goes to, so the approval form opens with it filled in.
