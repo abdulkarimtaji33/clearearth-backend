@@ -15,7 +15,13 @@ const DEFAULTS = {
 const slug = (s) => String(s).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
 /** Adds the default values of any list that is still empty for this company. Safe to call often. */
-const ensureDefaults = async (tenantId) => {
+const inflight = new Map();
+const ensureDefaults = (tenantId) => {
+  if (!inflight.has(tenantId)) inflight.set(tenantId, seedDefaults(tenantId).finally(() => inflight.delete(tenantId)));
+  return inflight.get(tenantId);
+};
+
+const seedDefaults = async (tenantId) => {
   const have = await db.FleetLookup.findAll({ where: { tenant_id: tenantId }, attributes: ['kind'], group: ['kind'], raw: true });
   const seen = new Set(have.map((h) => h.kind));
   for (const [kind, list] of Object.entries(DEFAULTS)) {

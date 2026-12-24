@@ -135,6 +135,9 @@ const approve = async (tenantId, userId, kind, id, body = {}) => {
 
   let expenseId;
   await db.sequelize.transaction(async (t) => {
+    // Two Accounts users pressing Approve together must not post the cost twice: lock the row and look again.
+    const locked = await K.Model().findOne({ where: { id, tenant_id: tenantId }, transaction: t, lock: t.LOCK.UPDATE });
+    if (!locked || locked.accounts_status !== 'pending') throw ApiError.conflict('This cost was already handled by someone else');
     const exp = await db.Expense.create({
       tenant_id: tenantId, work_order_task_expense_id: null, category: 'fleet', amount: amt, net_amount: net, vat_amount: vat,
       vat_rate: net > 0 && vat > 0 ? round2((vat / net) * 100) : null,
