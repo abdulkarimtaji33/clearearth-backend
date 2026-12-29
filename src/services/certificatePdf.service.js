@@ -341,7 +341,7 @@ async function generateCertificateOfDestruction(certificate, request, tenant) {
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
     itemRowsHtml: rowsHtml,
-    signatureHtml: buildSignatureHtml(tenant, 'left:372pt; top:666pt; width:140pt; height:29pt;'),
+    signatureHtml: buildSignatureHtml(tenant, 'left:372pt; top:626pt; width:140pt; height:34pt;'),
     annexHtml,
   });
   return htmlToPdf(html);
@@ -365,7 +365,7 @@ async function generateCertificateOfDataDestruction(certificate, request, tenant
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
     itemRowsHtml: rowsHtml,
-    signatureHtml: buildSignatureHtml(tenant, 'left:372pt; top:666pt; width:140pt; height:29pt;'),
+    signatureHtml: buildSignatureHtml(tenant, 'left:372pt; top:626pt; width:140pt; height:34pt;'),
     annexHtml,
   });
   return htmlToPdf(html);
