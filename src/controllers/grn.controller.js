@@ -6,6 +6,7 @@ const ApiResponse = require('../utils/apiResponse');
 const { asyncHandler } = require('../middlewares/errorHandler');
 const { getPaginationParams } = require('../utils/helpers');
 const { getFileUrl } = require('../middlewares/upload');
+const { getSalesScope } = require('../utils/scopeHelper');
 
 const list = asyncHandler(async (req, res) => {
   const { page, pageSize, search, status, workOrderId, dealId, dateFrom, dateTo, pickupFrom, pickupTo } = req.query;
@@ -20,7 +21,7 @@ const list = asyncHandler(async (req, res) => {
     dateTo,
     pickupFrom,
     pickupTo,
-  });
+  }, getSalesScope(req));
   return ApiResponse.paginated(res, result.grns, {
     page: pagination.page,
     pageSize: pagination.pageSize,
@@ -29,7 +30,7 @@ const list = asyncHandler(async (req, res) => {
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const row = await grnService.getById(req.tenant.id, req.params.id);
+  const row = await grnService.getById(req.tenant.id, req.params.id, getSalesScope(req));
   return ApiResponse.success(res, row);
 });
 
@@ -45,7 +46,7 @@ const listInventory = asyncHandler(async (req, res) => {
     dealId,
     dateFrom,
     dateTo,
-  });
+  }, getSalesScope(req));
   return ApiResponse.paginated(res, result.items, {
     page: pagination.page,
     pageSize: pagination.pageSize,
@@ -88,7 +89,7 @@ const approve = asyncHandler(async (req, res) => {
 });
 
 const getPdf = asyncHandler(async (req, res) => {
-  const grn = await grnService.getById(req.tenant.id, req.params.id);
+  const grn = await grnService.getById(req.tenant.id, req.params.id, getSalesScope(req));
   const raw = await pdfService.generateGrnPdf(req.params.id, req.tenant.id);
   if (!raw || (!Buffer.isBuffer(raw) && !(raw instanceof Uint8Array))) {
     return ApiResponse.error(res, 'GRN not found or PDF generation failed', 404);

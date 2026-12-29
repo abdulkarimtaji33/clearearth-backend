@@ -102,6 +102,7 @@ const getAutofillForDeal = async (tenantId, dealId) => {
   return {
     dealId: deal.id,
     companyName: deal.company?.company_name || deal.pickup_contact_name || '',
+    companyAddress: [deal.company?.address, deal.company?.city, deal.company?.country].map((p) => String(p || '').trim()).filter(Boolean).join(', '),
     contactPerson: contactName || deal.pickup_contact_name || '',
     contactNo: deal.contact?.phone || deal.contact?.mobile || deal.pickup_contact_number || '',
     contactEmail: deal.contact?.email || deal.company?.email || '',
@@ -145,6 +146,7 @@ const autoCreateFromDeal = async (tenantId, userId, dealId) => {
     return await createRequest(tenantId, userId, {
       dealId,
       companyName: autofill.companyName,
+      companyAddress: autofill.companyAddress || undefined,
       contactPerson: autofill.contactPerson,
       contactNo: autofill.contactNo,
       contactEmail: autofill.contactEmail,
@@ -243,7 +245,7 @@ const getRequestById = async (tenantId, id) => {
 
 const createRequest = async (tenantId, userId, body) => {
   const {
-    grnId, dealId, companyName, contactPerson, contactNo, contactEmail, collectionDate, collectionDateTo,
+    grnId, dealId, companyName, companyAddress, contactPerson, contactNo, contactEmail, collectionDate, collectionDateTo,
     grnNo, materialWasteDetails, totalWeightQuantity, uom, invoiceNo, additionalNotes,
     certificateTypes = [], destructionReportVariant, wdsRefNo, docRef, reqNo, boeNo, barcode,
     materialTypeId, attachments = [],
@@ -284,6 +286,7 @@ const createRequest = async (tenantId, userId, body) => {
         grn_id: grnId || null,
         deal_id: dealId || null,
         company_name: companyName,
+        company_address: companyAddress ? String(companyAddress).trim().slice(0, 500) : null,
         contact_person: contactPerson,
         contact_no: contactNo,
         contact_email: contactEmail,
@@ -379,7 +382,7 @@ const verifyRequest = async (tenantId, requestId, userId, body = {}) => {
 };
 
 const EDITABLE_REQUEST_FIELDS = {
-  companyName: 'company_name', contactPerson: 'contact_person', contactNo: 'contact_no',
+  companyName: 'company_name', companyAddress: 'company_address', contactPerson: 'contact_person', contactNo: 'contact_no',
   contactEmail: 'contact_email', collectionDate: 'collection_date', collectionDateTo: 'collection_date_to',
   grnNo: 'grn_no', materialWasteDetails: 'material_waste_details', totalWeightQuantity: 'total_weight_quantity',
   uom: 'uom', invoiceNo: 'invoice_no', additionalNotes: 'additional_notes', materialTypeId: 'material_type_id',

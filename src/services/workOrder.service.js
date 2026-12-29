@@ -120,8 +120,16 @@ const resolveTaskPayload = async (tenantId, task, transaction) => {
 
   const status = task.status || 'not_started';
   const { expenseLines, expenseTotal } = buildExpenseLines(task);
+  // Rented labour and vehicles are only touched when the caller sends them.
+  const clean = (list, keys) => list
+    .map((r) => Object.fromEntries(keys.map((k) => [k, String(r?.[k] ?? '').trim().slice(0, 150)])))
+    .filter((r) => r[keys[0]]);
+  const rentals = {};
+  if (Array.isArray(task.rentalLabours)) rentals.rental_labours = clean(task.rentalLabours, ['name', 'phone', 'company']);
+  if (Array.isArray(task.rentalVehicles)) rentals.rental_vehicles = clean(task.rentalVehicles, ['description', 'plate', 'supplier']);
   return {
     payload: {
+      ...rentals,
       type_of_work: typeOfWork,
       work_type_id: workTypeId,
       expense: expenseTotal,

@@ -7,6 +7,7 @@ module.exports = (sequelize, DataTypes) => {
       grn_id: { type: DataTypes.INTEGER, allowNull: true },
       deal_id: { type: DataTypes.INTEGER, allowNull: true },
       company_name: { type: DataTypes.STRING(200), allowNull: false },
+      company_address: { type: DataTypes.STRING(500), allowNull: true, comment: 'Printed on the certificates under the company name' },
       contact_person: { type: DataTypes.STRING(150), allowNull: false },
       contact_no: { type: DataTypes.STRING(30), allowNull: false },
       contact_email: { type: DataTypes.STRING(150), allowNull: false },

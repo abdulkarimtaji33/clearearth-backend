@@ -211,11 +211,21 @@ async function htmlToPdf(html) {
   }
 }
 
+/** The address typed on the request; older requests fall back to the address of the deal's company. */
 function buildCompanyAddress(request) {
-  // Certificate requests capture only a free-text company name / material details —
-  // there is no dedicated address field, so fall back to material/waste details as a
-  // best-effort descriptor line when nothing more specific is available.
-  return request.material_waste_details ? '' : '';
+  const typed = String(request.company_address || '').trim();
+  if (typed) return typed;
+  const c = request.deal?.company;
+  if (!c) return '';
+  return [c.address, c.city, c.country].map((p) => String(p || '').trim()).filter(Boolean).join(', ');
+}
+
+/** The tenant's authorised signature as an <img> placed over the signature line; empty when none is uploaded. */
+function buildSignatureHtml(tenant, style) {
+  const rel = tenant?.signature;
+  if (!rel) return '';
+  const uri = fileToDataUri(rel);
+  return uri ? `<img src="${uri}" alt="" style="position:absolute; object-fit:contain; mix-blend-mode:multiply; ${style}">` : '';
 }
 
 async function loadCertificateWithContext(tenantId, certificateId) {
@@ -227,6 +237,7 @@ async function loadCertificateWithContext(tenantId, certificateId) {
         as: 'request',
         include: [
           { model: db.MaterialType, as: 'materialType', required: false },
+          { model: db.Deal, as: 'deal', required: false, attributes: ['id'], include: [{ model: db.Company, as: 'company', required: false, attributes: ['id', 'address', 'city', 'country'] }] },
           { model: db.CertificateRequestAttachment, as: 'attachments', separate: true },
         ],
       },
@@ -306,6 +317,7 @@ async function generateGreenCertificate(certificate, request, tenant) {
     wasteBreak: !short && wasteSpan ? `${wasteSpan} ` : '',
     companyName: escapeHtml(request.company_name),
     companyAddress: escapeHtml(buildCompanyAddress(request)),
+    signatureHtml: buildSignatureHtml(tenant, 'left:262pt; top:437pt; width:150pt; height:46pt;'),
     monthYear: formatMonthYear(request.collection_date),
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
@@ -329,6 +341,7 @@ async function generateCertificateOfDestruction(certificate, request, tenant) {
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
     itemRowsHtml: rowsHtml,
+    signatureHtml: buildSignatureHtml(tenant, 'left:372pt; top:666pt; width:140pt; height:29pt;'),
     annexHtml,
   });
   return htmlToPdf(html);
@@ -352,6 +365,7 @@ async function generateCertificateOfDataDestruction(certificate, request, tenant
     collectionDate: formatDateRange(request.collection_date, request.collection_date_to),
     certificationDate: formatDate(certificate.issued_date),
     itemRowsHtml: rowsHtml,
+    signatureHtml: buildSignatureHtml(tenant, 'left:372pt; top:666pt; width:140pt; height:29pt;'),
     annexHtml,
   });
   return htmlToPdf(html);

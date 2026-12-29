@@ -20,6 +20,9 @@ module.exports = (sequelize, DataTypes) => {
       handling_category: { type: DataTypes.STRING(40), allowNull: true },
       received_at: { type: DataTypes.DATE, allowNull: true },
       created_by: { type: DataTypes.INTEGER, allowNull: true },
+      handover_to: { type: DataTypes.INTEGER, allowNull: true, comment: 'IT Technician the batch was handed over to' },
+      handover_at: { type: DataTypes.DATE, allowNull: true },
+      handover_by: { type: DataTypes.INTEGER, allowNull: true },
     },
     { tableName: 'warehouse_batches', timestamps: true, paranoid: false, underscored: true }
   );
@@ -30,6 +33,8 @@ module.exports = (sequelize, DataTypes) => {
     WarehouseBatch.hasMany(models.WarehouseMovement, { foreignKey: 'batch_id', as: 'movements' });
     WarehouseBatch.belongsTo(models.Grn, { foreignKey: 'grn_id', as: 'grn' });
     WarehouseBatch.belongsTo(models.Deal, { foreignKey: 'deal_id', as: 'deal' });
+    WarehouseBatch.belongsTo(models.User, { foreignKey: 'handover_to', as: 'handoverUser', constraints: false });
+    WarehouseBatch.belongsTo(models.User, { foreignKey: 'handover_by', as: 'handoverByUser', constraints: false });
   };
   return WarehouseBatch;
 };

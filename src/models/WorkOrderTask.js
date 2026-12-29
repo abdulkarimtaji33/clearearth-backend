@@ -61,6 +61,20 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: true,
         comment: 'Fleet vehicle assigned to this (pickup) task',
       },
+      rental_labours: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        comment: 'JSON array of rented labourers [{ name, phone, company }] (not ERP users)',
+        get() { try { return JSON.parse(this.getDataValue('rental_labours') || '[]'); } catch (e) { return []; } },
+        set(v) { this.setDataValue('rental_labours', Array.isArray(v) && v.length ? JSON.stringify(v) : null); },
+      },
+      rental_vehicles: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        comment: 'JSON array of rented vehicles [{ description, plate, supplier }] (not fleet vehicles)',
+        get() { try { return JSON.parse(this.getDataValue('rental_vehicles') || '[]'); } catch (e) { return []; } },
+        set(v) { this.setDataValue('rental_vehicles', Array.isArray(v) && v.length ? JSON.stringify(v) : null); },
+      },
       pickup_quantity: {
         type: DataTypes.STRING(100),
         allowNull: true,

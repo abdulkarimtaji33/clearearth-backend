@@ -196,7 +196,22 @@ const save = async (tenantId, sourceType, sourceId, data, userId = null) => {
   const existing = await db.PickupRequest.findOne({ where });
   if (existing) await existing.update(fields);
   else await db.PickupRequest.create({ ...where, ...fields, created_by: userId });
+  await copyToDealCollection(tenantId, source, fields);
   return getBySource(tenantId, sourceType, sourceId);
+};
+
+/**
+ * The driver reads where to go and whom to call from the deal's collection details. When those are still empty,
+ * take them from the pickup request (location, contact name, phone) so they are not asked for twice.
+ */
+const copyToDealCollection = async (tenantId, source, fields) => {
+  const deal = source?.deal;
+  if (!deal?.id) return;
+  const patch = {};
+  if (!String(deal.pickup_location || '').trim() && fields.location_address) patch.pickup_location = fields.location_address;
+  if (!String(deal.pickup_contact_name || '').trim() && fields.contact_person) patch.pickup_contact_name = fields.contact_person;
+  if (!String(deal.pickup_contact_number || '').trim() && fields.contact_phone) patch.pickup_contact_number = fields.contact_phone;
+  if (Object.keys(patch).length) await db.Deal.update(patch, { where: { id: deal.id, tenant_id: tenantId } });
 };
 
 module.exports = { prefill, getBySource, save, assertReadyForApproval, CERT_LABELS };

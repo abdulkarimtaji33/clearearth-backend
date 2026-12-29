@@ -31,7 +31,7 @@ const createTag = asyncHandler(async (req, res) => ApiResponse.created(res, awai
 
 const list = asyncHandler(async (req, res) => {
   const pagination = getPaginationParams(req.query.page, req.query.pageSize);
-  const result = await service.list(req.tenant.id, { ...req.query, ...pagination, typeIds: typeIds(req) });
+  const result = await service.list(req.tenant.id, { ...req.query, ...pagination, typeIds: typeIds(req), userId: req.user.id });
   return ApiResponse.paginated(res, result.batches, { page: pagination.page, pageSize: pagination.pageSize, totalItems: result.total, summary: result.summary });
 });
 
@@ -52,6 +52,8 @@ const addTag = guard(async (req, res) => ApiResponse.success(res, await service.
 const removeTag = guard(async (req, res) => ApiResponse.success(res, await service.removeTag(req.tenant.id, req.params.id, req.params.tagId, req.user, isManager(req)), 'Tag removed'));
 const action = guard(async (req, res) => ApiResponse.success(res, await service.performAction(req.tenant.id, req.params.id, req.user, req.body, isManager(req)), 'Recorded'));
 const split = guard(async (req, res) => ApiResponse.success(res, await service.split(req.tenant.id, req.params.id, req.user, req.body.groups), 'Batch split'));
+const handover = guard(async (req, res) => ApiResponse.success(res, await service.handover(req.tenant.id, req.params.id, req.user, req.body), 'Handed over to the IT Technician'));
+const technicians = asyncHandler(async (req, res) => ApiResponse.success(res, await service.listTechnicians(req.tenant.id)));
 
 /** QR code image for the label; it encodes the address of the batch page, so a phone camera opens it. */
 const qr = asyncHandler(async (req, res) => {
@@ -64,4 +66,4 @@ const qr = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
-  dashboard, meta, filterOptions, summary, tags, createTag, list, getById, scan, addTag, removeTag, action, split, qr };
+  dashboard, meta, filterOptions, summary, tags, createTag, list, getById, scan, addTag, removeTag, action, split, handover, technicians, qr };

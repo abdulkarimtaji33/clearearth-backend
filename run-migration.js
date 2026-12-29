@@ -4632,6 +4632,50 @@ async function runMigration() {
     try { await db.sequelize.query('ALTER TABLE work_order_tasks ADD COLUMN vehicle_id INT NULL'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  work_order_tasks.vehicle_id:', e.message); }
     try { await db.sequelize.query('ALTER TABLE outbounds ADD COLUMN vehicle_id INT NULL'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  outbounds.vehicle_id:', e.message); }
 
+    // Certificates print the client's address.
+    try { await db.sequelize.query('ALTER TABLE certificate_requests ADD COLUMN company_address VARCHAR(500) NULL'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  certificate_requests.company_address:', e.message); }
+
+    // Rented labour (not ERP users) and rented vehicles recorded on a work-order task.
+    for (const col of ['rental_labours TEXT NULL', 'rental_vehicles TEXT NULL']) {
+      try { await db.sequelize.query(`ALTER TABLE work_order_tasks ADD COLUMN ${col}`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  work_order_tasks.${col.split(' ')[0]}:`, e.message); }
+    }
+
+    // Operations hand a batch of material over to an IT Technician.
+    for (const col of ['handover_to INT NULL', 'handover_at DATETIME NULL', 'handover_by INT NULL']) {
+      try { await db.sequelize.query(`ALTER TABLE warehouse_batches ADD COLUMN ${col}`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  warehouse_batches.${col.split(' ')[0]}:`, e.message); }
+    }
+
+    // The Inventory Dashboard has its own permission: everyone who sees material tracking keeps it once, except the IT Technician.
+    {
+      const [[done]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM one_time_flags WHERE name = 'warehouse_dashboard_grant'");
+      if (!Number(done.n)) {
+        await db.sequelize.query(
+          `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+           SELECT DISTINCT rp.role_id, dash.id
+             FROM role_permissions rp
+             JOIN permissions src ON src.id = rp.permission_id AND src.name IN ('warehouse.read', 'grn.read')
+             JOIN permissions dash ON dash.name = 'warehouse.dashboard'
+             JOIN roles r ON r.id = rp.role_id AND r.name <> 'it_technician'`
+        );
+        await db.sequelize.query("INSERT IGNORE INTO one_time_flags (name) VALUES ('warehouse_dashboard_grant')");
+        console.log('  Granted the Inventory Dashboard permission (not to the IT Technician role)');
+      }
+    }
+
+    // Deals whose collection details are still empty take them from the pickup request (fills empty values only).
+    for (const [type, table] of [['quotation', 'quotations'], ['purchase_order', 'purchase_orders']]) {
+      try {
+        await db.sequelize.query(
+          `UPDATE deals d
+             JOIN ${table} s ON s.deal_id = d.id
+             JOIN pickup_requests pr ON pr.source_type = '${type}' AND pr.source_id = s.id AND pr.tenant_id = d.tenant_id
+             SET d.pickup_location = IF(COALESCE(d.pickup_location, '') = '' AND COALESCE(pr.location_address, '') <> '', pr.location_address, d.pickup_location),
+                 d.pickup_contact_name = IF(COALESCE(d.pickup_contact_name, '') = '' AND COALESCE(pr.contact_person, '') <> '', pr.contact_person, d.pickup_contact_name),
+                 d.pickup_contact_number = IF(COALESCE(d.pickup_contact_number, '') = '' AND COALESCE(pr.contact_phone, '') <> '', pr.contact_phone, d.pickup_contact_number)`
+        );
+      } catch (e) { console.warn(`  deal collection details from ${type} pickup requests:`, e.message); }
+    }
+
     // Operations managers get the Fleet module once. Later edits in the Roles screen are kept.
     {
       const [[done]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM one_time_flags WHERE name = 'ops_manager_fleet'");

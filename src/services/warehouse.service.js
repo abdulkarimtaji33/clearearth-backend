@@ -197,6 +197,9 @@ const batchWhere = (tenantId, f = {}) => {
   if (f.customer) where.customer_name = { [Op.like]: `%${f.customer}%` };
   if (f.grnId) where.grn_id = Number(f.grnId);
   if (f.batch) where.batch_code = { [Op.like]: `%${f.batch}%` };
+  if (f.handover === 'me' && f.userId) where.handover_to = f.userId;
+  else if (f.handover === 'any') where.handover_to = { [Op.ne]: null };
+  else if (f.handover === 'none') where.handover_to = null;
   if (f.search) {
     const s = `%${String(f.search).trim()}%`;
     where[Op.or] = [
@@ -334,6 +337,8 @@ const getById = async (tenantId, id) => {
       { model: db.WarehouseBatch, as: 'children', required: false, include: [tagInclude] },
       { model: db.WarehouseBatch, as: 'parent', required: false, attributes: ['id', 'batch_code'] },
       { model: db.Grn, as: 'grn', required: false, attributes: ['id', 'grn_number'] },
+      { model: db.User, as: 'handoverUser', required: false, attributes: ['id', 'first_name', 'last_name'] },
+      { model: db.User, as: 'handoverByUser', required: false, attributes: ['id', 'first_name', 'last_name'] },
     ],
   });
   if (!row) throw ApiError.notFound('Batch not found');
@@ -454,6 +459,45 @@ const performAction = async (tenantId, id, user, body, canAuthorize) => {
       notes: String(notes || '').trim() || null,
     }, user?.id, t);
   });
+  return getById(tenantId, id);
+};
+
+const userName = (u) => [u?.first_name, u?.last_name].filter(Boolean).join(' ') || u?.email || 'the technician';
+
+/** Active users with the IT Technician role: who a batch can be handed over to. */
+const listTechnicians = async (tenantId) => {
+  const rows = await db.User.findAll({
+    where: { tenant_id: tenantId, status: 'active' },
+    include: [{ model: db.Role, as: 'role', where: { name: 'it_technician' }, attributes: ['id', 'name'], required: true }],
+    attributes: ['id', 'first_name', 'last_name', 'email'],
+    order: [['first_name', 'ASC']],
+  });
+  return rows.map((u) => ({ id: u.id, name: userName(u), email: u.email }));
+};
+
+/** Operations hand a batch of material over to an IT Technician. It is logged in the history and the technician is notified. */
+const handover = async (tenantId, id, user, body) => {
+  const { technicianId, notes } = body || {};
+  if (!technicianId) throw ApiError.badRequest('Choose the IT Technician');
+  const batch = await loadBatch(tenantId, id);
+  if (FINAL.includes(batch.status)) throw ApiError.badRequest('This material has reached its final outcome and cannot be handed over');
+  const techs = await listTechnicians(tenantId);
+  const tech = techs.find((t) => Number(t.id) === Number(technicianId));
+  if (!tech) throw ApiError.badRequest('Choose an active user with the IT Technician role');
+  const note = String(notes || '').trim();
+  await db.sequelize.transaction(async (t) => {
+    await batch.update({ handover_to: tech.id, handover_at: new Date(), handover_by: user?.id || null }, { transaction: t });
+    await logMovement(tenantId, batch.id, { action: 'handed_over', quantity: batch.quantity, notes: `Handed over to ${tech.name}${note ? `: ${note}` : ''}` }, user?.id, t);
+  });
+  try {
+    await require('./notification.service').createForUsers(tenantId, [tech.id], {
+      type: 'warehouse_handover',
+      title: 'E-waste handed over to you',
+      message: `${batch.batch_code} · ${batch.item_name} (${Number(batch.quantity).toLocaleString()} ${batch.unit_of_measure || ''}) was handed over to you by ${userName(user)}.${note ? ` Note: ${note}` : ''}`.replace(/\s+\./, '.'),
+      entityType: 'warehouse_batch',
+      entityId: batch.id,
+    });
+  } catch (e) { /* a missed notification must not undo the handover */ }
   return getById(tenantId, id);
 };
 
@@ -608,4 +652,5 @@ module.exports = {
   takeOut, leaveBlocker, decorate, tagInclude,
   STATUSES, CATEGORIES, ACTIONS, TAG_GROUPS,
   listTags, createTag, createForGrn, backfillFromGrns, list, getById, scan, addTag, removeTag, performAction, split, summary, assertBatchAccess, filterOptions,
+  listTechnicians, handover,
 };

@@ -143,7 +143,18 @@ const pickupDatesByDeal = async (tenantId, dealIds) => {
   return out;
 };
 
-const listGrns = async (tenantId, filters = {}) => {
+/**
+ * Users whose CRM data scope is "own" (sales) only see GRNs of deals assigned to them.
+ * Returns an extra where clause for the grns table, or null when the user sees everything.
+ */
+const ownDealsClause = (tenantId, scope = {}) => {
+  if (!scope || !scope.scopeUserId) return null;
+  const t = db.sequelize.escape(tenantId);
+  const u = db.sequelize.escape(scope.scopeUserId);
+  return { deal_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM deals WHERE tenant_id = ${t} AND assigned_to = ${u})`) } };
+};
+
+const listGrns = async (tenantId, filters = {}, scope = {}) => {
   const { offset, limit, search, status, workOrderId, dealId, dateFrom, dateTo, pickupFrom, pickupTo } = filters;
   const where = { tenant_id: tenantId };
   applyCreatedAtFilter(where, dateFrom, dateTo);
@@ -168,8 +179,9 @@ const listGrns = async (tenantId, filters = {}) => {
     ];
   }
 
+  const own = ownDealsClause(tenantId, scope);
   const { count, rows } = await db.Grn.findAndCountAll({
-    where,
+    where: own ? { [Op.and]: [where, own] } : where,
     include: grnIncludes,
     subQuery: false,
     offset,
@@ -190,14 +202,16 @@ const listGrns = async (tenantId, filters = {}) => {
  * the frontend can link straight through to either. Filterable by GRN number
  * (exact or partial), item name, material type, and GRN status.
  */
-const listInventoryItems = async (tenantId, filters = {}) => {
+const listInventoryItems = async (tenantId, filters = {}, scope = {}) => {
   const { offset, limit, search, grnNumber, materialTypeId, status, dealId, dateFrom, dateTo } = filters;
 
-  const grnWhere = { tenant_id: tenantId };
+  let grnWhere = { tenant_id: tenantId };
   applyCreatedAtFilter(grnWhere, dateFrom, dateTo);
   if (status && GRN_STATUSES.includes(status)) grnWhere.status = status;
   if (grnNumber) grnWhere.grn_number = { [Op.like]: `%${String(grnNumber).trim()}%` };
   if (dealId) grnWhere.deal_id = dealId;
+  const ownItems = ownDealsClause(tenantId, scope);
+  if (ownItems) grnWhere = { [Op.and]: [grnWhere, ownItems] };
 
   const itemWhere = {};
   if (materialTypeId) itemWhere.material_type_id = materialTypeId;
@@ -268,9 +282,10 @@ const getStockOnHand = async (tenantId) => {
   });
 };
 
-const getById = async (tenantId, id) => {
+const getById = async (tenantId, id, scope = {}) => {
+  const own = ownDealsClause(tenantId, scope);
   const row = await db.Grn.findOne({
-    where: { id, tenant_id: tenantId },
+    where: own ? { [Op.and]: [{ id, tenant_id: tenantId }, own] } : { id, tenant_id: tenantId },
     include: grnIncludes,
   });
   if (!row) throw ApiError.notFound('GRN not found');

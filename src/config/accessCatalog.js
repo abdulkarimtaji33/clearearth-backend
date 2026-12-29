@@ -135,6 +135,7 @@ const PERMISSIONS = [
   P('grn.create', 'Create GRN', 'Record goods received'),
   P('grn.update', 'Edit GRN', 'Edit goods received notes'),
   P('warehouse.read', 'View material tracking', 'See batches, tags, locations, history and the inventory summary', { legacy: { inherit: ['grn.read'] } }),
+  P('warehouse.dashboard', 'View inventory dashboard', 'Open the Inventory Dashboard and the inventory overview on the home page'),
   P('warehouse.update', 'Manage material tracking', 'Add / remove tags, move and hold material, change status, split batches and manage storage facilities', { legacy: { inherit: ['grn.update'] } }),
   P('assets.read', 'View assets', 'See recorded assets, their configuration, photos and history'),
   P('assets.create', 'Record assets', 'Record single units from a material tracking batch as assets'),
