@@ -332,6 +332,7 @@ async function createItemWithImages(grnId, item, transaction) {
       model: item.model?.toString().trim() || null,
       serial_number: item.serialNumber || item.serial_number?.toString().trim() || null,
       units: Number.isFinite(parsedUnits) ? parsedUnits : null,
+      for_it_technician: item.forItTechnician === true || item.forItTechnician === 'true' || item.for_it_technician === true,
       notes: item.notes || null,
     },
     { transaction }

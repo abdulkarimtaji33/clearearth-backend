@@ -20,6 +20,7 @@ module.exports = (sequelize, DataTypes) => {
       handling_category: { type: DataTypes.STRING(40), allowNull: true },
       received_at: { type: DataTypes.DATE, allowNull: true },
       created_by: { type: DataTypes.INTEGER, allowNull: true },
+      for_it_technician: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, comment: 'Copied from the GRN line: this material is for the IT Technician' },
       handover_to: { type: DataTypes.INTEGER, allowNull: true, comment: 'IT Technician the batch was handed over to' },
       handover_at: { type: DataTypes.DATE, allowNull: true },
       handover_by: { type: DataTypes.INTEGER, allowNull: true },

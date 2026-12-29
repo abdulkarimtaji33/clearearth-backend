@@ -4139,6 +4139,11 @@ async function runMigration() {
       await db.sequelize.query('ALTER TABLE terms_and_conditions MODIFY COLUMN title MEDIUMTEXT NOT NULL');
     } catch (e) { console.warn('  terms_and_conditions.content:', e.message); }
 
+    // Operations mark GRN lines as "For IT technician"; the batch made from the line keeps the mark.
+    for (const t of ['grn_items', 'warehouse_batches']) {
+      try { await db.sequelize.query(`ALTER TABLE ${t} ADD COLUMN for_it_technician TINYINT(1) NOT NULL DEFAULT 0`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  ${t}.for_it_technician:`, e.message); }
+    }
+
     // Hand-over columns: the model selects them, so they must exist before the backfill below runs.
     for (const col of ['handover_to INT NULL', 'handover_at DATETIME NULL', 'handover_by INT NULL']) {
       try { await db.sequelize.query(`ALTER TABLE warehouse_batches ADD COLUMN ${col}`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  warehouse_batches.${col.split(' ')[0]}:`, e.message); }

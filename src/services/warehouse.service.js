@@ -117,6 +117,7 @@ const createForGrn = async (tenantId, grnId, userId = null) => {
   const pending = await tagByName(tenantId, 'Pending Inspection');
   const ewaste = await tagByName(tenantId, 'E-Waste');
   let created = 0;
+  const forIt = [];
   const usedCodes = new Set((await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, grn_id: grn.id, parent_batch_id: null }, attributes: ['batch_code'] })).map((b) => b.batch_code));
   for (let i = 0; i < grn.items.length; i++) {
     const item = grn.items[i];
@@ -135,6 +136,7 @@ const createForGrn = async (tenantId, grnId, userId = null) => {
       quantity: item.quantity,
       unit_of_measure: item.unit_of_measure,
       status: 'inspection_pending',
+      for_it_technician: Boolean(item.for_it_technician),
       location: grn.storageFacility?.name || null,
       received_at: grn.approved_at || new Date(),
       created_by: userId,
@@ -147,7 +149,21 @@ const createForGrn = async (tenantId, grnId, userId = null) => {
     }
     if (tags.length) await db.WarehouseBatchTag.bulkCreate(tags.map((t) => ({ batch_id: batch.id, tag_id: t.id })), { ignoreDuplicates: true });
     await logMovement(tenantId, batch.id, { action: 'received', quantity: item.quantity, to_status: 'inspection_pending', to_location: batch.location, notes: `Received on ${grn.grn_number}` }, userId);
+    if (item.for_it_technician) forIt.push(`${item.item_name} (${Number(item.quantity).toLocaleString()} ${item.unit_of_measure || ''})`.trim());
     created++;
+  }
+  // The IT Technicians hear about the material marked for them.
+  if (forIt.length) {
+    try {
+      const techs = await listTechnicians(tenantId);
+      await require('./notification.service').createForUsers(tenantId, techs.map((t) => t.id), {
+        type: 'warehouse_for_it',
+        title: 'E-waste marked for the IT Technician',
+        message: `${grn.grn_number}: ${forIt.join(', ')}`,
+        entityType: 'grn',
+        entityId: grn.id,
+      });
+    } catch (e) { /* a missed notification must not stop the receipt */ }
   }
   return created;
 };
@@ -197,7 +213,8 @@ const batchWhere = (tenantId, f = {}) => {
   if (f.customer) where.customer_name = { [Op.like]: `%${f.customer}%` };
   if (f.grnId) where.grn_id = Number(f.grnId);
   if (f.batch) where.batch_code = { [Op.like]: `%${f.batch}%` };
-  if (f.handover === 'me' && f.userId) where.handover_to = f.userId;
+  if (f.handover === 'for_it') { where.for_it_technician = true; where.handover_to = null; }
+  else if (f.handover === 'me' && f.userId) where.handover_to = f.userId;
   else if (f.handover === 'any') where.handover_to = { [Op.ne]: null };
   else if (f.handover === 'none') where.handover_to = null;
   if (f.search) {

@@ -13,6 +13,7 @@ module.exports = (sequelize, DataTypes) => {
       serial_number: { type: DataTypes.STRING(255), allowNull: true },
       units: { type: DataTypes.INTEGER, allowNull: true, comment: 'Optional piece count' },
       notes: { type: DataTypes.TEXT, allowNull: true },
+      for_it_technician: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, comment: 'Operations marked this e-waste for the IT Technician' },
     },
     {
       tableName: 'grn_items',
