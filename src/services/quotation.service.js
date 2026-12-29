@@ -150,26 +150,28 @@ const create = async (tenantId, data, scope = {}) => {
     throw ApiError.badRequest('This deal already has an approved quotation, so a new version cannot be created');
   }
 
-  const existingCount = await db.Quotation.count({ where: { tenant_id: tenantId, deal_id: dealId } });
-
-  // A double click (or a retry) must not create a second version: when the very same quotation was saved a moment
-  // ago, hand that one back instead.
-  const justNow = await db.Quotation.findOne({
-    where: {
-      tenant_id: tenantId,
-      deal_id: dealId,
-      prepared_by: effectivePreparedBy,
-      status: QUOTATION_STATUS.NEW,
-      quotation_amount: parseFloat(quotationAmount) || 0,
-      currency,
-      remarks: remarks || null,
-      created_at: { [Op.gte]: new Date(Date.now() - 60 * 1000) },
-    },
-    order: [['id', 'DESC']],
-  });
-  if (justNow) return getById(tenantId, justNow.id);
-
   const quotation = await db.sequelize.transaction(async (t) => {
+    // Quotations of one deal are saved one at a time: a second request (a double click, a retry) waits here for the first.
+    await db.Deal.findOne({ where: { id: dealId, tenant_id: tenantId }, attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
+
+    // When the very same quotation was saved a moment ago, hand that one back instead of creating another version.
+    const justNow = await db.Quotation.findOne({
+      where: {
+        tenant_id: tenantId,
+        deal_id: dealId,
+        prepared_by: effectivePreparedBy,
+        status: QUOTATION_STATUS.NEW,
+        quotation_amount: parseFloat(quotationAmount) || 0,
+        currency,
+        remarks: remarks || null,
+        created_at: { [Op.gte]: new Date(Date.now() - 60 * 1000) },
+      },
+      order: [['id', 'DESC']],
+      transaction: t,
+    });
+    if (justNow) return justNow;
+
+    const existingCount = await db.Quotation.count({ where: { tenant_id: tenantId, deal_id: dealId }, transaction: t });
     let referenceNumber;
     if (existingCount > 0) {
       const firstQuotation = await db.Quotation.findOne({
