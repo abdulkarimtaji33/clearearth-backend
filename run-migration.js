@@ -4644,6 +4644,9 @@ async function runMigration() {
       try { await db.sequelize.query(`ALTER TABLE work_order_tasks ADD COLUMN ${col}`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  work_order_tasks.${col.split(' ')[0]}:`, e.message); }
     }
 
+    // Purchase quotation lines can be marked "No VAT" like the deal lines they come from.
+    try { await db.sequelize.query('ALTER TABLE purchase_order_items ADD COLUMN vat_applicable TINYINT(1) NOT NULL DEFAULT 1'); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn('  purchase_order_items.vat_applicable:', e.message); }
+
     // Operations hand a batch of material over to an IT Technician.
     for (const col of ['handover_to INT NULL', 'handover_at DATETIME NULL', 'handover_by INT NULL']) {
       try { await db.sequelize.query(`ALTER TABLE warehouse_batches ADD COLUMN ${col}`); } catch (e) { if (!isDuplicateSchemaError(e)) console.warn(`  warehouse_batches.${col.split(' ')[0]}:`, e.message); }

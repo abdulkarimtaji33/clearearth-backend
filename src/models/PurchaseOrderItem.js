@@ -23,6 +23,7 @@ module.exports = (sequelize, DataTypes) => {
       total: { type: DataTypes.STRING(100), allowNull: false },
       unit_of_measure: { type: DataTypes.STRING(100), allowNull: true },
       sort_order: { type: DataTypes.INTEGER, defaultValue: 0 },
+      vat_applicable: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true, comment: 'false = no VAT charged on this line' },
     },
     {
       tableName: 'purchase_order_items',

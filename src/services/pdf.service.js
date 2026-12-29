@@ -462,7 +462,8 @@ async function generatePurchaseOrderPdf(poId, tenantId, options = {}) {
     const qty = parseFloat(item.quantity) || 0;
     const price = isFoc ? 0 : (parseFloat(item.price) || 0);
     const amount = qty * price;
-    const vat = isRcm ? 0 : amount * vatPct;
+    // A line marked "No VAT" on the deal stays free of VAT here too.
+    const vat = isRcm || !isVatApplicable(item) ? 0 : amount * vatPct;
     const total = amount + vat;
     subtotal += amount;
     totalVat += vat;

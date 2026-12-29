@@ -12,6 +12,7 @@ const { Op } = db.Sequelize;
 const jeService = require('./journalEntry.service');
 const vendorBillService = require('./vendorBill.service');
 const { nextReferenceNumber } = require('../utils/referenceNumber');
+const { isVatApplicable } = require('../utils/lineVat');
 /** A zero-value PO would create an empty accrual and a permanent AED 0.00 'unpaid' payable. */
 function assertApprovableTotal(items) {
   const total = (items || []).reduce((sum, it) => {
@@ -68,6 +69,8 @@ const normalizePoItems = (items, existingItems = [], isBill = false) => {
       : (it.unitOfMeasure != null && String(it.unitOfMeasure).trim() !== ''
         ? String(it.unitOfMeasure).trim()
         : null);
+    // "No VAT" lines keep their flag; a bill keeps what its purchase order had.
+    const vatApplicable = isBill && existing ? isVatApplicable(existing) : isVatApplicable(it);
     return {
       productServiceId,
       itemDescription,
@@ -75,6 +78,7 @@ const normalizePoItems = (items, existingItems = [], isBill = false) => {
       price,
       total,
       unitOfMeasure,
+      vatApplicable,
     };
   });
 };
@@ -341,6 +345,7 @@ const create = async (tenantId, data, scope = {}) => {
           price: String(it.price ?? ''),
           total: String(it.total ?? ''),
           unit_of_measure: it.unitOfMeasure || null,
+          vat_applicable: it.vatApplicable !== false,
           sort_order: i,
         },
         { transaction: t }
@@ -456,6 +461,7 @@ const update = async (tenantId, poId, data, actor = null, scope = {}) => {
             price: String(it.price ?? ''),
             total: String(it.total ?? ''),
             unit_of_measure: it.unitOfMeasure || null,
+            vat_applicable: it.vatApplicable !== false,
             sort_order: i,
           },
           { transaction: t }
@@ -504,6 +510,7 @@ const _dealItemsToBillLines = (dealItems) => dealItems.map((it) => ({
   quantity: String(it.quantity ?? ''),
   price: String(it.unit_price ?? ''),
   total: String(it.line_total ?? ''),
+  vatApplicable: isVatApplicable(it),
 }));
 
 const _ensurePurchaseBillForWorkOrderParty = async (tenantId, workOrderId, party) => {
