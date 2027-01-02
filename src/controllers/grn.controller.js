@@ -8,6 +8,13 @@ const { getPaginationParams } = require('../utils/helpers');
 const { getFileUrl } = require('../middlewares/upload');
 const { getSalesScope } = require('../utils/scopeHelper');
 
+/** Sales see the GRNs of their own deals; an IT Technician (also an "own" scope, owning no deals) sees the GRNs that hold material marked or handed over to them. */
+const grnScope = (req) => {
+  const scope = getSalesScope(req);
+  if (scope.scopeUserId && req.user?.role?.name === 'it_technician') scope.technicianId = req.user.id;
+  return scope;
+};
+
 const list = asyncHandler(async (req, res) => {
   const { page, pageSize, search, status, workOrderId, dealId, dateFrom, dateTo, pickupFrom, pickupTo } = req.query;
   const pagination = getPaginationParams(page, pageSize);
@@ -21,7 +28,7 @@ const list = asyncHandler(async (req, res) => {
     dateTo,
     pickupFrom,
     pickupTo,
-  }, getSalesScope(req));
+  }, grnScope(req));
   return ApiResponse.paginated(res, result.grns, {
     page: pagination.page,
     pageSize: pagination.pageSize,
@@ -30,7 +37,7 @@ const list = asyncHandler(async (req, res) => {
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const row = await grnService.getById(req.tenant.id, req.params.id, getSalesScope(req));
+  const row = await grnService.getById(req.tenant.id, req.params.id, grnScope(req));
   return ApiResponse.success(res, row);
 });
 
@@ -46,7 +53,7 @@ const listInventory = asyncHandler(async (req, res) => {
     dealId,
     dateFrom,
     dateTo,
-  }, getSalesScope(req));
+  }, grnScope(req));
   return ApiResponse.paginated(res, result.items, {
     page: pagination.page,
     pageSize: pagination.pageSize,
@@ -89,7 +96,7 @@ const approve = asyncHandler(async (req, res) => {
 });
 
 const getPdf = asyncHandler(async (req, res) => {
-  const grn = await grnService.getById(req.tenant.id, req.params.id, getSalesScope(req));
+  const grn = await grnService.getById(req.tenant.id, req.params.id, grnScope(req));
   const raw = await pdfService.generateGrnPdf(req.params.id, req.tenant.id);
   if (!raw || (!Buffer.isBuffer(raw) && !(raw instanceof Uint8Array))) {
     return ApiResponse.error(res, 'GRN not found or PDF generation failed', 404);

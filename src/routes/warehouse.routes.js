@@ -20,6 +20,6 @@ router.delete('/batches/:id/tags/:tagId', authorize('warehouse.update', 'grn.upd
 router.post('/batches/:id/actions', authorize('warehouse.update', 'grn.update'), controller.action);
 router.post('/batches/:id/split', authorize('warehouse.update', 'grn.update'), controller.split);
 router.get('/technicians', authorize('warehouse.read', 'grn.read'), controller.technicians);
-router.post('/batches/:id/handover', authorize('warehouse.update', 'grn.update'), controller.handover);
+router.post('/batches/:id/handover', authorize('warehouse.handover'), controller.handover);
 
 module.exports = router;

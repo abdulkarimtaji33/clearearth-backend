@@ -4674,6 +4674,23 @@ async function runMigration() {
       }
     }
 
+    // Handing material over to the IT Technician is for operations: everyone who manages material tracking keeps it once, except the IT Technician.
+    {
+      const [[done]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM one_time_flags WHERE name = 'warehouse_handover_grant'");
+      if (!Number(done.n)) {
+        await db.sequelize.query(
+          `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+           SELECT DISTINCT rp.role_id, ho.id
+             FROM role_permissions rp
+             JOIN permissions src ON src.id = rp.permission_id AND src.name IN ('warehouse.update', 'grn.update')
+             JOIN permissions ho ON ho.name = 'warehouse.handover'
+             JOIN roles r ON r.id = rp.role_id AND r.name <> 'it_technician'`
+        );
+        await db.sequelize.query("INSERT IGNORE INTO one_time_flags (name) VALUES ('warehouse_handover_grant')");
+        console.log('  Granted the Handover permission (not to the IT Technician role)');
+      }
+    }
+
     // The Operations menu (GRN, Outbound, Inventory) stays for every role that had it, except the sales roles: their GRNs open from the deal page.
     {
       const [[done]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM one_time_flags WHERE name = 'operations_menu_grant'");

@@ -136,6 +136,7 @@ const PERMISSIONS = [
   P('grn.update', 'Edit GRN', 'Edit goods received notes'),
   P('warehouse.read', 'View material tracking', 'See batches, tags, locations, history and the inventory summary', { legacy: { inherit: ['grn.read'] } }),
   P('operations.menu', 'Show the Operations menu', 'Show GRN, Outbound and Inventory in the side menu. The pages still follow their own permissions, and a GRN can always be opened from its deal.'),
+  P('warehouse.handover', 'Hand over material to the IT Technician', 'Choose how much of a batch to hand over to an IT Technician. Meant for operations and the operations manager, not for the technician.'),
   P('warehouse.dashboard', 'View inventory dashboard', 'Open the Inventory Dashboard and the inventory overview on the home page'),
   P('warehouse.update', 'Manage material tracking', 'Add / remove tags, move and hold material, change status, split batches and manage storage facilities', { legacy: { inherit: ['grn.update'] } }),
   P('assets.read', 'View assets', 'See recorded assets, their configuration, photos and history'),

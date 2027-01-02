@@ -371,6 +371,12 @@ const getById = async (tenantId, id) => {
   batch.allocated_quantity = allocated;
   batch.unallocated_quantity = Math.max(0, (Number(batch.quantity) || 0) - allocated);
   batch.available_actions = availableActions(batch);
+  // Handed over itself, or split from a batch that was: operations can no longer act on it.
+  batch.handed_over = Boolean(batch.handover_to);
+  if (!batch.handed_over && row.parent_batch_id) {
+    const parent = await db.WarehouseBatch.findOne({ where: { id: row.parent_batch_id, tenant_id: tenantId }, attributes: ['handover_to'] });
+    batch.handed_over = Boolean(parent?.handover_to);
+  }
   return batch;
 };
 
@@ -410,8 +416,21 @@ const loadBatch = async (tenantId, id) => {
   return b;
 };
 
+/** Once material is handed over to an IT Technician, only the technicians (and administrators) can act on it. */
+const assertNotHandedOver = async (tenantId, batch, user) => {
+  const role = user?.role?.name;
+  if (['it_technician', 'super_admin', 'admin', 'tenant_admin'].includes(role)) return;
+  let held = batch.handover_to ? batch : null;
+  if (!held && batch.parent_batch_id) {
+    const parent = await db.WarehouseBatch.findOne({ where: { id: batch.parent_batch_id, tenant_id: tenantId }, attributes: ['id', 'batch_code', 'handover_to'] });
+    if (parent?.handover_to) held = parent;
+  }
+  if (held) throw ApiError.badRequest(`${held.batch_code} was handed over to the IT Technician, so operations can no longer take action on it`);
+};
+
 const addTag = async (tenantId, id, tagId, user) => {
   const batch = await loadBatch(tenantId, id);
+  await assertNotHandedOver(tenantId, batch, user);
   const tag = await db.WarehouseTag.findOne({ where: { id: tagId, tenant_id: tenantId } });
   if (!tag) throw ApiError.notFound('Tag not found');
   await db.WarehouseBatchTag.findOrCreate({ where: { batch_id: batch.id, tag_id: tag.id } });
@@ -421,6 +440,7 @@ const addTag = async (tenantId, id, tagId, user) => {
 
 const removeTag = async (tenantId, id, tagId, user, canRelease) => {
   const batch = await loadBatch(tenantId, id);
+  await assertNotHandedOver(tenantId, batch, user);
   const tag = await db.WarehouseTag.findOne({ where: { id: tagId, tenant_id: tenantId } });
   if (!tag) throw ApiError.notFound('Tag not found');
   if (tag.blocks_processing && !canRelease) throw ApiError.forbidden(`Only a manager can remove the "${tag.name}" tag`);
@@ -440,6 +460,7 @@ const performAction = async (tenantId, id, user, body, canAuthorize) => {
   const def = ACTIONS[action];
   if (!def) throw ApiError.badRequest('Choose an action');
   const batch = await loadBatch(tenantId, id);
+  await assertNotHandedOver(tenantId, batch, user);
   const b = decorate(batch);
   if (b.blocked && action !== 'move' && !canAuthorize) {
     throw ApiError.forbidden('This material is on hold (Customer Hold). A manager must authorize processing or remove the hold first.');
@@ -492,27 +513,72 @@ const listTechnicians = async (tenantId) => {
   return rows.map((u) => ({ id: u.id, name: userName(u), email: u.email }));
 };
 
-/** Operations hand a batch of material over to an IT Technician. It is logged in the history and the technician is notified. */
+/**
+ * Operations hand material over to an IT Technician. `quantity` is how much of the batch goes (all of it when left out).
+ * Part of a batch becomes its own child batch that is handed over; the rest stays with operations.
+ */
 const handover = async (tenantId, id, user, body) => {
   const { technicianId, notes } = body || {};
   if (!technicianId) throw ApiError.badRequest('Choose the IT Technician');
   const batch = await loadBatch(tenantId, id);
+  await assertNotHandedOver(tenantId, batch, user);
+  if (batch.handover_to) throw ApiError.badRequest('This material is already handed over');
   if (FINAL.includes(batch.status)) throw ApiError.badRequest('This material has reached its final outcome and cannot be handed over');
   const techs = await listTechnicians(tenantId);
   const tech = techs.find((t) => Number(t.id) === Number(technicianId));
   if (!tech) throw ApiError.badRequest('Choose an active user with the IT Technician role');
   const note = String(notes || '').trim();
+
+  const children = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, parent_batch_id: batch.id }, attributes: ['id', 'quantity'] });
+  const available = Math.max(0, Number(batch.quantity) - children.reduce((s, c) => s + (Number(c.quantity) || 0), 0));
+  const raw = body?.quantity;
+  const qty = raw === undefined || raw === null || raw === '' ? available : Number(raw);
+  if (!(qty > 0)) throw ApiError.badRequest('Enter how much to hand over');
+  if (qty > available + 0.0001) throw ApiError.badRequest(`Only ${available} ${batch.unit_of_measure || ''} of this batch is still with operations`.trim());
+  const whole = !children.length && Math.abs(qty - Number(batch.quantity)) < 0.0001;
+
+  let target = batch;
   await db.sequelize.transaction(async (t) => {
-    await batch.update({ handover_to: tech.id, handover_at: new Date(), handover_by: user?.id || null }, { transaction: t });
-    await logMovement(tenantId, batch.id, { action: 'handed_over', quantity: batch.quantity, notes: `Handed over to ${tech.name}${note ? `: ${note}` : ''}` }, user?.id, t);
+    if (whole) {
+      await batch.update({ handover_to: tech.id, handover_at: new Date(), handover_by: user?.id || null }, { transaction: t });
+    } else {
+      const seq = children.length + 1;
+      const child = await db.WarehouseBatch.create({
+        tenant_id: tenantId,
+        batch_code: `${batch.batch_code}-${String.fromCharCode(64 + ((seq - 1) % 26) + 1)}${seq > 26 ? Math.ceil(seq / 26) : ''}`,
+        receipt_code: batch.receipt_code,
+        parent_batch_id: batch.id,
+        grn_id: batch.grn_id,
+        grn_item_id: batch.grn_item_id,
+        deal_id: batch.deal_id,
+        customer_name: batch.customer_name,
+        item_name: batch.item_name,
+        quantity: qty,
+        unit_of_measure: batch.unit_of_measure,
+        status: batch.status,
+        location: batch.location,
+        for_it_technician: true,
+        handover_to: tech.id,
+        handover_at: new Date(),
+        handover_by: user?.id || null,
+        received_at: batch.received_at,
+        created_by: user?.id || null,
+      }, { transaction: t });
+      const tagRows = (await db.WarehouseBatchTag.findAll({ where: { batch_id: batch.id }, transaction: t })).map((x) => ({ batch_id: child.id, tag_id: x.tag_id }));
+      if (tagRows.length) await db.WarehouseBatchTag.bulkCreate(tagRows, { ignoreDuplicates: true, transaction: t });
+      await logMovement(tenantId, child.id, { action: 'created_by_split', quantity: qty, from_status: batch.status, to_status: batch.status, to_location: child.location, notes: `Split from ${batch.batch_code} for handover` }, user?.id, t);
+      await logMovement(tenantId, batch.id, { action: 'split', quantity: qty, notes: `${qty} ${batch.unit_of_measure || ''} to ${child.batch_code} (handed over)`.trim() }, user?.id, t);
+      target = child;
+    }
+    await logMovement(tenantId, target.id, { action: 'handed_over', quantity: qty, notes: `Handed over to ${tech.name}${note ? `: ${note}` : ''}` }, user?.id, t);
   });
   try {
     await require('./notification.service').createForUsers(tenantId, [tech.id], {
       type: 'warehouse_handover',
       title: 'E-waste handed over to you',
-      message: `${batch.batch_code} · ${batch.item_name} (${Number(batch.quantity).toLocaleString()} ${batch.unit_of_measure || ''}) was handed over to you by ${userName(user)}.${note ? ` Note: ${note}` : ''}`.replace(/\s+\./, '.'),
+      message: `${target.batch_code} · ${batch.item_name} (${Number(qty).toLocaleString()} ${batch.unit_of_measure || ''}) was handed over to you by ${userName(user)}.${note ? ` Note: ${note}` : ''}`.replace(/\s+\./, '.'),
       entityType: 'warehouse_batch',
-      entityId: batch.id,
+      entityId: target.id,
     });
   } catch (e) { /* a missed notification must not undo the handover */ }
   return getById(tenantId, id);
@@ -521,6 +587,7 @@ const handover = async (tenantId, id, user, body) => {
 /** Split a batch into groups (e.g. 40 refurbishable, 45 for dismantling, 15 recyclable); each group is a child batch linked to the original. */
 const split = async (tenantId, id, user, groups) => {
   const batch = await loadBatch(tenantId, id);
+  await assertNotHandedOver(tenantId, batch, user);
   if (!Array.isArray(groups) || !groups.length) throw ApiError.badRequest('Add at least one group');
   const children = await db.WarehouseBatch.findAll({ where: { tenant_id: tenantId, parent_batch_id: batch.id }, attributes: ['id', 'quantity', 'batch_code'] });
   const allocated = children.reduce((s, c) => s + Number(c.quantity), 0);

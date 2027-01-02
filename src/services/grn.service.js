@@ -151,7 +151,16 @@ const ownDealsClause = (tenantId, scope = {}) => {
   if (!scope || !scope.scopeUserId) return null;
   const t = db.sequelize.escape(tenantId);
   const u = db.sequelize.escape(scope.scopeUserId);
-  return { deal_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM deals WHERE tenant_id = ${t} AND assigned_to = ${u})`) } };
+  const ownDeals = { deal_id: { [Op.in]: db.sequelize.literal(`(SELECT id FROM deals WHERE tenant_id = ${t} AND assigned_to = ${u})`) } };
+  if (!scope.technicianId) return ownDeals;
+  const tech = db.sequelize.escape(scope.technicianId);
+  return {
+    [Op.or]: [
+      ownDeals,
+      { id: { [Op.in]: db.sequelize.literal(`(SELECT grn_id FROM warehouse_batches WHERE tenant_id = ${t} AND handover_to = ${tech} AND grn_id IS NOT NULL)`) } },
+      { id: { [Op.in]: db.sequelize.literal(`(SELECT grn_id FROM grn_items WHERE for_it_technician = 1)`) } },
+    ],
+  };
 };
 
 const listGrns = async (tenantId, filters = {}, scope = {}) => {
