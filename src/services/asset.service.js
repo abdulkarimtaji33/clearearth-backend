@@ -395,4 +395,133 @@ const serialInUse = async (tenantId, serial, exceptId) => {
   return row ? row.asset_code : null;
 };
 
-module.exports = { STATUSES, GRADES, NOT_FOR_SALE, saleBlocker, eligibleForSale, markSoldOnOutbound, salesReport, list, getById, forBatch, create, update, setStatus, addPhotos, removePhoto, specLabels, serialInUse };
+// ── Excel / CSV import: many units of one batch in one go ──────────────────────────────────────────────
+const IMPORT_LIMIT = 500;
+/** Fixed columns (any of these header spellings). Every other column becomes a detail (spec) with the header as its label. */
+const IMPORT_COLUMNS = {
+  serialNumber: ['serial number', 'serial', 'serial no', 'serial no.', 's/n', 'sn'],
+  conditionGrade: ['grade', 'condition', 'condition grade'],
+  make: ['make', 'brand'],
+  model: ['model'],
+  itemName: ['item', 'item name'],
+  location: ['location', 'storage facility'],
+  notes: ['notes', 'note', 'remarks'],
+};
+
+/** The Excel template: one sheet to fill in (with an example row) and one with the rules. */
+const importTemplate = async (tenantId) => {
+  const XLSX = require('xlsx');
+  const labels = await specLabels(tenantId);
+  const head = ['Serial number', 'Grade', 'Make', 'Model', 'Item', 'Location', 'Notes', ...labels];
+  const example = ['5CG1234ABC', 'A', 'Dell', 'Latitude 5420', '', '', 'Small scratch on the lid', ...labels.map((l) => ({ CPU: 'Core i5-1145G7', RAM: '16 GB', Storage: '512 GB SSD', 'Screen size': '14 inch', 'Operating system': 'Windows 11 Pro' }[l] || ''))];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([head, example]);
+  ws['!cols'] = head.map((h) => ({ wch: Math.max(14, h.length + 2) }));
+  XLSX.utils.book_append_sheet(wb, ws, 'Assets');
+  const rules = [
+    ['How to fill this sheet'],
+    ['One row = one unit (one laptop, one phone...). Delete the example row before you upload.'],
+    ['Serial number: required. Each serial can be used once, in the file and in the system.'],
+    ['Grade: required. A, B, C or D. D is e-waste that cannot be sold.'],
+    ['Make, Model, Item, Location, Notes: optional. Item and Location default to the batch.'],
+    ['Every other column (CPU, RAM, ...) is saved as a detail of the unit. You can add your own columns; the header becomes the label.'],
+    [`At most ${IMPORT_LIMIT} rows per file, and no more units than the batch still has room for.`],
+    ['Photos cannot come from Excel: add them on each asset afterwards.'],
+  ];
+  const wr = XLSX.utils.aoa_to_sheet(rules);
+  wr['!cols'] = [{ wch: 110 }];
+  XLSX.utils.book_append_sheet(wb, wr, 'Rules');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+};
+
+const norm = (h) => String(h || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Read the file into plain rows: [{ row, serialNumber, conditionGrade, ..., specs: [{label,value}] }]. */
+const readImportFile = (buffer) => {
+  const XLSX = require('xlsx');
+  let wb;
+  try { wb = XLSX.read(buffer, { type: 'buffer' }); } catch (e) { throw ApiError.badRequest('This file could not be read. Use the Excel template (.xlsx) or a .csv file.'); }
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) throw ApiError.badRequest('The file has no sheet.');
+  const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: false });
+  if (grid.length < 2) throw ApiError.badRequest('The file has no rows. Fill in the template and upload it again.');
+  const header = grid[0].map((h) => String(h || '').trim());
+  const fixed = {};
+  const specCols = [];
+  header.forEach((h, i) => {
+    const n = norm(h);
+    if (!n) return;
+    const key = Object.keys(IMPORT_COLUMNS).find((k) => IMPORT_COLUMNS[k].includes(n));
+    if (key && fixed[key] === undefined) fixed[key] = i; else if (!key) specCols.push({ i, label: h.slice(0, 60) });
+  });
+  if (fixed.serialNumber === undefined) throw ApiError.badRequest('There is no "Serial number" column. Use the Excel template.');
+  if (fixed.conditionGrade === undefined) throw ApiError.badRequest('There is no "Grade" column. Use the Excel template.');
+  return grid.slice(1).map((cells, idx) => {
+    const get = (k) => (fixed[k] === undefined ? '' : String(cells[fixed[k]] ?? '').trim());
+    return {
+      row: idx + 2,
+      serialNumber: get('serialNumber'),
+      conditionGrade: get('conditionGrade').toUpperCase(),
+      make: get('make'), model: get('model'), itemName: get('itemName'), location: get('location'), notes: get('notes'),
+      specs: specCols.map((c) => ({ label: c.label, value: String(cells[c.i] ?? '').trim() })).filter((s) => s.value),
+    };
+  }).filter((r) => r.serialNumber || r.conditionGrade || r.make || r.model || r.itemName || r.location || r.notes || r.specs.length);
+};
+
+/**
+ * Check a file against a batch (dryRun) or check and then record every unit. Nothing is recorded unless every row is valid.
+ * Returns { rows: [{ row, serialNumber, conditionGrade, make, model, ok, errors[] }], total, valid, invalid, room, created }.
+ */
+const importAssets = async (tenantId, batchId, buffer, user, typeIds = null, dryRun = true) => {
+  await warehouse.assertBatchAccess(tenantId, batchId, typeIds);
+  const batch = await db.WarehouseBatch.findOne({ where: { id: batchId, tenant_id: tenantId } });
+  if (!batch) throw ApiError.notFound('Batch not found');
+  const room = await batchRoom(batch);
+  if (!room.canRecord) throw ApiError.badRequest(room.reason);
+  const rows = readImportFile(buffer);
+  if (!rows.length) throw ApiError.badRequest('The file has no rows. Fill in the template and upload it again.');
+  if (rows.length > IMPORT_LIMIT) throw ApiError.badRequest(`The file has ${rows.length} rows; the limit is ${IMPORT_LIMIT} per file. Split it and upload it in parts.`);
+
+  const seen = new Map();
+  const checked = [];
+  for (const r of rows) {
+    const errors = [];
+    const serial = clean(r.serialNumber, 120);
+    if (!serial) errors.push('Serial number is missing');
+    else if (/^(n\/?a|none|-)$/i.test(serial)) errors.push('Serial number cannot be N/A');
+    else {
+      const key = serial.toLowerCase();
+      if (seen.has(key)) errors.push(`Serial number is also on row ${seen.get(key)}`);
+      else seen.set(key, r.row);
+      const used = await serialInUse(tenantId, serial);
+      if (used) errors.push(`Serial number is already recorded as ${used}`);
+    }
+    if (!GRADES.includes(r.conditionGrade)) errors.push('Grade must be A, B, C or D');
+    if (String(r.serialNumber).length > 120) errors.push('Serial number is too long');
+    checked.push({ ...r, errors });
+  }
+  if (rows.length > room.room) {
+    checked.slice(room.room).forEach((r) => r.errors.push(`The batch only has room for ${room.room} more unit${room.room === 1 ? '' : 's'}`));
+  }
+  const invalid = checked.filter((r) => r.errors.length).length;
+  const summary = {
+    total: checked.length, valid: checked.length - invalid, invalid, room: room.room, created: 0,
+    rows: checked.map((r) => ({ row: r.row, serialNumber: r.serialNumber, conditionGrade: r.conditionGrade, make: r.make, model: r.model, ok: !r.errors.length, errors: r.errors })),
+  };
+  if (dryRun || invalid) return summary;
+
+  const codes = [];
+  for (const r of checked) {
+    try {
+      const asset = await create(tenantId, batchId, { itemName: r.itemName || undefined, make: r.make, model: r.model, serialNumber: r.serialNumber, conditionGrade: r.conditionGrade, location: r.location || undefined, notes: r.notes, specs: r.specs }, user, typeIds);
+      codes.push(asset.asset_code);
+      summary.created += 1;
+    } catch (e) {
+      throw ApiError.badRequest(`Row ${r.row} could not be recorded (${e.message}). ${summary.created} unit${summary.created === 1 ? ' was' : 's were'} recorded before it; fix the file and upload the remaining rows.`);
+    }
+  }
+  summary.codes = codes;
+  return summary;
+};
+
+module.exports = { STATUSES, GRADES, NOT_FOR_SALE, saleBlocker, eligibleForSale, markSoldOnOutbound, salesReport, list, getById, forBatch, create, update, setStatus, addPhotos, removePhoto, specLabels, serialInUse, importTemplate, importAssets };

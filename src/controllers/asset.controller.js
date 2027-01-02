@@ -18,6 +18,18 @@ const list = asyncHandler(async (req, res) => {
 const specLabels = asyncHandler(async (req, res) => ApiResponse.success(res, await service.specLabels(req.tenant.id)));
 const checkSerial = asyncHandler(async (req, res) => ApiResponse.success(res, { usedBy: await service.serialInUse(req.tenant.id, req.query.serial, req.query.exceptId) }));
 const forBatch = asyncHandler(async (req, res) => ApiResponse.success(res, await service.forBatch(req.tenant.id, req.params.batchId, typeIds(req))));
+const importTemplate = asyncHandler(async (req, res) => {
+  const buf = await service.importTemplate(req.tenant.id);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="asset-import-template.xlsx"');
+  return res.send(buf);
+});
+const importAssets = asyncHandler(async (req, res) => {
+  if (!req.file?.buffer) throw ApiError.badRequest('Choose the Excel file to upload');
+  const dryRun = !['0', 'false'].includes(String(req.query.dryRun ?? '1'));
+  const out = await service.importAssets(req.tenant.id, req.params.batchId, req.file.buffer, req.user, typeIds(req), dryRun);
+  return ApiResponse.success(res, out, dryRun ? 'File checked' : `${out.created} assets recorded`);
+});
 const create = asyncHandler(async (req, res) => ApiResponse.created(res, await service.create(req.tenant.id, req.params.batchId, req.body, req.user, typeIds(req)), 'Asset recorded'));
 const getById = asyncHandler(async (req, res) => ApiResponse.success(res, await service.getById(req.tenant.id, req.params.id, typeIds(req))));
 const update = asyncHandler(async (req, res) => ApiResponse.success(res, await service.update(req.tenant.id, req.params.id, req.body, req.user, typeIds(req)), 'Asset saved'));
@@ -56,4 +68,4 @@ const salesExport = asyncHandler(async (req, res) => {
 
 const eligibleForSale = asyncHandler(async (req, res) => ApiResponse.success(res, await service.eligibleForSale(req.tenant.id, { search: req.query.search, excludeOutboundId: req.query.excludeOutboundId })));
 
-module.exports = { salesReport, salesExport, eligibleForSale, list, specLabels, checkSerial, forBatch, create, getById, update, setStatus, addPhotos, removePhoto, qr };
+module.exports = { salesReport, salesExport, eligibleForSale, list, specLabels, checkSerial, forBatch, importTemplate, importAssets, create, getById, update, setStatus, addPhotos, removePhoto, qr };
