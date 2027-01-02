@@ -4674,6 +4674,23 @@ async function runMigration() {
       }
     }
 
+    // The Operations menu (GRN, Outbound, Inventory) stays for every role that had it, except the sales roles: their GRNs open from the deal page.
+    {
+      const [[done]] = await db.sequelize.query("SELECT COUNT(*) AS n FROM one_time_flags WHERE name = 'operations_menu_grant'");
+      if (!Number(done.n)) {
+        await db.sequelize.query(
+          `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+           SELECT DISTINCT rp.role_id, menu.id
+             FROM role_permissions rp
+             JOIN permissions src ON src.id = rp.permission_id AND src.name IN ('grn.read', 'outbound.read', 'warehouse.read', 'warehouse.dashboard')
+             JOIN permissions menu ON menu.name = 'operations.menu'
+             JOIN roles r ON r.id = rp.role_id AND r.name NOT IN ('sales', 'sales_manager', 'sales_executive', 'junior_sales')`
+        );
+        await db.sequelize.query("INSERT IGNORE INTO one_time_flags (name) VALUES ('operations_menu_grant')");
+        console.log('  Granted the Operations menu switch (not to the sales roles)');
+      }
+    }
+
     // Deals whose collection details are still empty take them from the pickup request (fills empty values only).
     for (const [type, table] of [['quotation', 'quotations'], ['purchase_order', 'purchase_orders']]) {
       try {
