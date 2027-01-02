@@ -409,18 +409,29 @@ const IMPORT_COLUMNS = {
 };
 
 /** The Excel template: one sheet to fill in (with an example row) and one with the rules. */
-const importTemplate = async (tenantId) => {
+// Rows of the sample file: different products in one sheet, each filling only the columns that apply to it.
+const SAMPLE_COLUMNS = ['Serial number', 'Grade', 'Item', 'Make', 'Model', 'Location', 'CPU', 'RAM', 'Storage', 'Screen size', 'Operating system', 'IMEI', 'Colour', 'Resolution', 'Ports', 'Notes'];
+const SAMPLE_ROWS = [
+  ['SAMPLE-LT-001', 'A', 'Laptop', 'Dell', 'Latitude 5520', '', 'Core i7-1185G7', '16 GB', '512 GB SSD', '15.6 inch', 'Windows 11 Pro', '', '', '', '', 'Like new, charger included'],
+  ['SAMPLE-LT-002', 'B', 'Laptop', 'HP', 'EliteBook 840 G7', '', 'Core i5-10310U', '8 GB', '256 GB SSD', '14 inch', 'Windows 10 Pro', '', '', '', '', 'Light scratches on the lid'],
+  ['SAMPLE-PH-003', 'B', 'Mobile phone', 'Apple', 'iPhone 12', '', '', '4 GB', '128 GB', '6.1 inch', '', '356938035643809', 'Black', '', '', 'Battery 84%'],
+  ['SAMPLE-MN-004', 'B', 'Monitor', 'LG', '24MK600', '', '', '', '', '24 inch', '', '', 'Black', '1920x1080', 'HDMI, VGA', 'Stand missing'],
+  ['SAMPLE-LT-005', 'C', 'Laptop', 'Lenovo', 'ThinkPad T480', '', 'Core i5-8350U', '8 GB', '256 GB SSD', '14 inch', '', '', '', '', '', 'Visible wear on the keyboard'],
+  ['SAMPLE-TB-006', 'D', 'Tablet', 'Lenovo', 'Tab M10', '', '', '2 GB', '32 GB', '10.1 inch', '', '', 'Grey', '', '', 'Broken screen, not for sale'],
+];
+
+/** The upload sheet. `sample` gives a filled-in example (mixed products) to show the format; otherwise only the headings. */
+const importTemplate = async (tenantId, sample = false) => {
   const XLSX = require('xlsx');
   const labels = await specLabels(tenantId);
-  const head = ['Serial number', 'Grade', 'Make', 'Model', 'Item', 'Location', 'Notes', ...labels];
-  const example = ['5CG1234ABC', 'A', 'Dell', 'Latitude 5420', '', '', 'Small scratch on the lid', ...labels.map((l) => ({ CPU: 'Core i5-1145G7', RAM: '16 GB', Storage: '512 GB SSD', 'Screen size': '14 inch', 'Operating system': 'Windows 11 Pro' }[l] || ''))];
+  const head = sample ? SAMPLE_COLUMNS : ['Serial number', 'Grade', 'Make', 'Model', 'Item', 'Location', 'Notes', ...labels];
   const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([head, example]);
+  const ws = XLSX.utils.aoa_to_sheet(sample ? [head, ...SAMPLE_ROWS] : [head]);
   ws['!cols'] = head.map((h) => ({ wch: Math.max(14, h.length + 2) }));
   XLSX.utils.book_append_sheet(wb, ws, 'Assets');
   const rules = [
     ['How to fill this sheet'],
-    ['One row = one unit (one laptop, one phone...). Delete the example row before you upload.'],
+    ['One row = one unit (one laptop, one phone...). Different products can be in the same sheet: each row fills only the columns that apply to it and leaves the others empty.'],
     ['Serial number: required. Each serial can be used once, in the file and in the system.'],
     ['Grade: required. A, B, C or D. D is e-waste that cannot be sold.'],
     ['Make, Model, Item, Location, Notes: optional. Item and Location default to the batch.'],

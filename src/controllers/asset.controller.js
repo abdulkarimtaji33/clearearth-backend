@@ -19,9 +19,10 @@ const specLabels = asyncHandler(async (req, res) => ApiResponse.success(res, awa
 const checkSerial = asyncHandler(async (req, res) => ApiResponse.success(res, { usedBy: await service.serialInUse(req.tenant.id, req.query.serial, req.query.exceptId) }));
 const forBatch = asyncHandler(async (req, res) => ApiResponse.success(res, await service.forBatch(req.tenant.id, req.params.batchId, typeIds(req))));
 const importTemplate = asyncHandler(async (req, res) => {
-  const buf = await service.importTemplate(req.tenant.id);
+  const sample = ['1', 'true'].includes(String(req.query.sample || ''));
+  const buf = await service.importTemplate(req.tenant.id, sample);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', 'attachment; filename="asset-import-template.xlsx"');
+  res.setHeader('Content-Disposition', `attachment; filename="${sample ? 'asset-import-sample.xlsx' : 'asset-import-template.xlsx'}"`);
   return res.send(buf);
 });
 const importAssets = asyncHandler(async (req, res) => {
